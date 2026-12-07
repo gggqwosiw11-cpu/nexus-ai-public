@@ -1,0 +1,181 @@
+import Foundation
+
+enum ProviderID: String, Codable, CaseIterable, Identifiable {
+    case openAI, anthropic, gemini
+
+    var id: String { rawValue }
+    var name: String {
+        switch self {
+        case .openAI: return "OpenAI"
+        case .anthropic: return "Anthropic"
+        case .gemini: return "Gemini"
+        }
+    }
+}
+
+struct AIModel: Codable, Equatable, Identifiable {
+    let provider: ProviderID
+    let id: String
+    let name: String
+    let summary: String
+    let vision: Bool
+    var streaming = true
+    var tools = false
+    var contextLimit: Int? = nil
+    var outputLimit: Int? = nil
+}
+
+enum Role: String, Codable { case system, user, assistant }
+enum GenerationStatus: String, Codable { case complete, generating, stopped, failed, interrupted }
+enum Appearance: String, Codable, CaseIterable { case dark, light, system }
+
+enum OpenAIBilling: String, Codable { case apiKey, chatGPTPlan }
+
+enum ExternalDestination: String, Codable, CaseIterable, Identifiable {
+    case claudeChat, claudeCode, gemini
+
+    var id: String { rawValue }
+    var provider: ProviderID { self == .gemini ? .gemini : .anthropic }
+    var name: String {
+        switch self {
+        case .claudeChat: return "Claude Chat"
+        case .claudeCode: return "Claude Code"
+        case .gemini: return "Gemini"
+        }
+    }
+}
+
+enum HybridRoute: Codable, Equatable {
+    case official(ExternalDestination)
+    case custom(UUID)
+}
+
+struct PendingHandoff: Codable, Equatable, Identifiable {
+    var id = UUID()
+    let destination: ExternalDestination
+    let prompt: String
+}
+
+struct Attachment: Codable, Identifiable, Equatable {
+    var id = UUID()
+    let name: String
+    let bytes: Int
+    var filename: String { id.uuidString + ".jpg" }
+}
+
+struct StagedImage: Identifiable {
+    let attachment: Attachment
+    let data: Data
+    var id: UUID { attachment.id }
+}
+
+struct Message: Codable, Identifiable, Equatable {
+    var id = UUID()
+    let role: Role
+    var text: String
+    var date = Date()
+    var attachments: [Attachment] = []
+    var status: GenerationStatus = .complete
+    var provider: ProviderID? = nil
+    var model: String? = nil
+    var metadata: [String: String] = [:]
+    var openAIBilling: OpenAIBilling? = nil
+    var hybridRoute: HybridRoute? = nil
+    var providerName: String? = nil
+}
+
+struct GenerationSettings: Codable, Equatable {
+    var instructions = ""
+    var maximumOutput = 2048
+    var streaming = true
+}
+
+struct Conversation: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var title: String
+    var provider: ProviderID
+    var model: String
+    var created = Date()
+    var modified = Date()
+    var projectID: UUID? = nil
+    var archived = false
+    var settings = GenerationSettings()
+    var openAIBilling: OpenAIBilling? = nil
+    var hybridRoute: HybridRoute? = nil
+    var providerName: String? = nil
+    var pendingHandoff: PendingHandoff? = nil
+
+    var effectiveOpenAIBilling: OpenAIBilling { openAIBilling ?? .apiKey }
+    var isCustom: Bool {
+        if case .custom = hybridRoute { return true }
+        return false
+    }
+    var routeName: String {
+        if case .official(let destination) = hybridRoute { return destination.name }
+        return providerName ?? provider.name
+    }
+}
+
+struct Project: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var name: String
+    var instructions = ""
+}
+
+struct Preferences: Codable, Equatable {
+    var appearance: Appearance = .dark
+    var language = "system"
+    var haptics = true
+    var provider: ProviderID = .openAI
+    var model = ""
+    var chat = GenerationSettings()
+    var lastConversationID: UUID?
+    var openAIBilling: OpenAIBilling? = nil
+    var interfaceScale: Int? = nil
+    var effectiveInterfaceScale: Int { InterfaceScale.normalized(interfaceScale ?? 100) }
+}
+
+enum InterfaceScale {
+    static let minimum = 80
+    static let maximum = 120
+    static let step = 5
+
+    static func normalized(_ value: Int) -> Int {
+        let clamped = min(maximum, max(minimum, value))
+        return minimum + ((clamped - minimum + step / 2) / step) * step
+    }
+}
+
+struct ProviderSettings: Codable {
+    var catalog: [AIModel] = []
+    var lastConnected: Date?
+}
+
+struct ChatRequest {
+    struct Turn {
+        let role: Role
+        let text: String
+        let images: [Data]
+    }
+    let model: AIModel
+    let instructions: String
+    let turns: [Turn]
+    let maximumOutput: Int
+}
+
+enum GenerationEvent: Equatable {
+    case text(String)
+    case metadata(String, String)
+    case completed
+}
+
+struct WorkspaceArchive: Codable {
+    struct Thread: Codable {
+        var conversation: Conversation
+        var messages: [Message]
+    }
+    var version = 1
+    let projects: [Project]
+    let threads: [Thread]
+    let images: [UUID: Data]
+}

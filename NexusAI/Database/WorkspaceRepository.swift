@@ -1,0 +1,336 @@
+import CoreData
+import UIKit
+
+enum WorkspaceError: LocalizedError {
+    case missingRecord, invalidArchive, fileTooLarge, invalidImage
+    var errorDescription: String? {
+        switch self {
+        case .missingRecord: return "A saved item could not be found."
+        case .invalidArchive: return "This file is not a valid Nexus AI backup."
+        case .fileTooLarge: return "This file exceeds the supported size."
+        case .invalidImage: return "This image could not be prepared."
+        }
+    }
+}
+
+@MainActor
+final class WorkspaceRepository {
+    static let maximumArchiveSize = 100 * 1024 * 1024
+    let directory: URL
+    private let context: NSManagedObjectContext
+    private let attachmentsDirectory: URL
+    private let encoder = JSONEncoder()
+    private let decoder = JSONDecoder()
+
+    init(directory: URL, inMemory: Bool = false) throws {
+        self.directory = directory
+        attachmentsDirectory = directory.appendingPathComponent("Attachments", isDirectory: true)
+        try FileManager.default.createDirectory(at: attachmentsDirectory, withIntermediateDirectories: true)
+        if !inMemory {
+            var localDirectory = directory
+            var resources = URLResourceValues()
+            resources.isExcludedFromBackup = true
+            try localDirectory.setResourceValues(resources)
+        }
+        let coordinator = NSPersistentStoreCoordinator(managedObjectModel: WorkspaceSchema.version1())
+        try coordinator.addPersistentStore(
+            ofType: inMemory ? NSInMemoryStoreType : NSSQLiteStoreType,
+            configurationName: nil,
+            at: inMemory ? nil : directory.appendingPathComponent("Workspace.sqlite"),
+            options: [
+                NSMigratePersistentStoresAutomaticallyOption: true,
+                NSInferMappingModelAutomaticallyOption: true,
+                NSPersistentStoreFileProtectionKey: FileProtectionType.completeUntilFirstUserAuthentication
+            ]
+        )
+        context = NSManagedObjectContext(concurrencyType: .mainQueueConcurrencyType)
+        context.persistentStoreCoordinator = coordinator
+        try recoverInterruptedMessages()
+        try removeOrphans()
+    }
+
+    func conversations(matching query: String = "") throws -> [Conversation] {
+        let request = NSFetchRequest<NSManagedObject>(entityName: "Conversation")
+        request.sortDescriptors = [NSSortDescriptor(key: "modified", ascending: false)]
+        request.fetchBatchSize = 40
+        if !query.isEmpty {
+            request.predicate = NSPredicate(format: "title CONTAINS[cd] %@ OR ANY messages.text CONTAINS[cd] %@", query, query)
+        }
+        return try context.fetch(request).map { try read(Conversation.self, from: $0) }
+    }
+
+    func messages(in id: UUID) throws -> [Message] {
+        let request = NSFetchRequest<NSManagedObject>(entityName: "Message")
+        request.predicate = NSPredicate(format: "conversation.id == %@", argumentArray: [id as NSUUID])
+        request.sortDescriptors = [
+            NSSortDescriptor(key: "date", ascending: true),
+            NSSortDescriptor(key: "id", ascending: true)
+        ]
+        request.fetchBatchSize = 40
+        return try context.fetch(request).map { try read(Message.self, from: $0) }
+    }
+
+    func projects() throws -> [Project] {
+        try all("Project").map { try read(Project.self, from: $0) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    func save(_ conversation: Conversation) throws {
+        try transaction { _ = try writeConversation(conversation) }
+    }
+
+    func save(_ project: Project) throws {
+        try transaction { _ = try write(project, entity: "Project", id: project.id as NSUUID) }
+    }
+
+    func deleteProject(_ id: UUID) throws {
+        try transaction {
+            guard let project = try find("Project", id as NSUUID) else { return }
+            let conversations = (project.value(forKey: "conversations") as? Set<NSManagedObject>) ?? []
+            for record in conversations {
+                var conversation = try read(Conversation.self, from: record)
+                conversation.projectID = nil
+                _ = try writeConversation(conversation)
+            }
+            context.delete(project)
+        }
+    }
+
+    func deleteConversation(_ id: UUID) throws {
+        try transaction {
+            if let record = try find("Conversation", id as NSUUID) { context.delete(record) }
+        }
+        try? removeOrphans()
+    }
+
+    func clearHistory() throws {
+        try transaction { try all("Conversation").forEach(context.delete) }
+        try? removeOrphans()
+    }
+
+    func saveTurn(_ conversation: Conversation, user: Message, assistant: Message?, images: [StagedImage]) throws {
+        var written: [URL] = []
+        do {
+            for image in images {
+                let url = url(for: image.attachment)
+                try image.data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                written.append(url)
+            }
+            try transaction {
+                if assistant == nil, let record = try find("Conversation", conversation.id as NSUUID),
+                   try read(Conversation.self, from: record).pendingHandoff != nil { throw HandoffError.alreadyPending }
+                let record = try writeConversation(conversation)
+                try writeMessage(user, conversation: record)
+                if let assistant { try writeMessage(assistant, conversation: record) }
+            }
+        } catch {
+            for url in written { try? FileManager.default.removeItem(at: url) }
+            throw error
+        }
+    }
+
+    func saveMessage(_ message: Message, in conversationID: UUID) throws {
+        try transaction {
+            guard let conversation = try find("Conversation", conversationID as NSUUID) else { throw WorkspaceError.missingRecord }
+            try writeMessage(message, conversation: conversation)
+        }
+    }
+
+    func finishHandoff(_ id: UUID, in conversationID: UUID, response: Message?) throws {
+        try transaction {
+            guard let record = try find("Conversation", conversationID as NSUUID) else { throw WorkspaceError.missingRecord }
+            var conversation = try read(Conversation.self, from: record)
+            guard conversation.pendingHandoff?.id == id else { throw HandoffError.noLongerPending }
+            conversation.pendingHandoff = nil
+            conversation.modified = Date()
+            _ = try writeConversation(conversation)
+            if let response { try writeMessage(response, conversation: record) }
+        }
+    }
+
+    func url(for attachment: Attachment) -> URL {
+        attachmentsDirectory.appendingPathComponent(attachment.filename)
+    }
+
+    func preferences() throws -> Preferences {
+        try find("Preferences", "app" as NSString).map { try read(Preferences.self, from: $0) } ?? Preferences()
+    }
+
+    func save(_ preferences: Preferences) throws {
+        try transaction { _ = try write(preferences, entity: "Preferences", id: "app" as NSString) }
+    }
+
+    func customProviders() throws -> [CustomProvider] {
+        try find("Preferences", "custom-providers" as NSString).map { try read([CustomProvider].self, from: $0) } ?? []
+    }
+
+    func saveCustomProviders(_ providers: [CustomProvider]) throws {
+        try transaction { _ = try write(providers, entity: "Preferences", id: "custom-providers" as NSString) }
+    }
+
+    func settings(for provider: ProviderID) throws -> ProviderSettings {
+        try find("ProviderSettings", provider.rawValue as NSString).map { try read(ProviderSettings.self, from: $0) } ?? ProviderSettings()
+    }
+
+    func save(_ settings: ProviderSettings, for provider: ProviderID) throws {
+        try transaction { _ = try write(settings, entity: "ProviderSettings", id: provider.rawValue as NSString) }
+    }
+
+    func export(conversationID: UUID? = nil) throws -> Data {
+        let conversations = try conversations().filter { conversationID == nil || $0.id == conversationID }
+        let projectIDs = Set(conversations.compactMap(\.projectID))
+        let projects = try projects().filter { conversationID == nil || projectIDs.contains($0.id) }
+        var images: [UUID: Data] = [:]
+        var bytes = 0
+        let threads = try conversations.map { conversation in
+            let messages = try messages(in: conversation.id)
+            for attachment in messages.flatMap(\.attachments) where images[attachment.id] == nil {
+                bytes += attachment.bytes
+                guard bytes < Self.maximumArchiveSize else { throw WorkspaceError.fileTooLarge }
+                images[attachment.id] = try Data(contentsOf: url(for: attachment))
+            }
+            return WorkspaceArchive.Thread(conversation: conversation, messages: messages)
+        }
+        let data = try encoder.encode(WorkspaceArchive(projects: projects, threads: threads, images: images))
+        guard data.count <= Self.maximumArchiveSize else { throw WorkspaceError.fileTooLarge }
+        return data
+    }
+
+    func importArchive(_ data: Data) throws {
+        guard data.count <= Self.maximumArchiveSize else { throw WorkspaceError.fileTooLarge }
+        guard let archive = try? decoder.decode(WorkspaceArchive.self, from: data), archive.version == 1 else {
+            throw WorkspaceError.invalidArchive
+        }
+        var projectIDs: [UUID: UUID] = [:]
+        for project in archive.projects {
+            guard projectIDs[project.id] == nil else { throw WorkspaceError.invalidArchive }
+            projectIDs[project.id] = UUID()
+        }
+        var imageIDs = Set<UUID>()
+        var threads = archive.threads
+        var files: [StagedImage] = []
+        for index in threads.indices {
+            var conversation = threads[index].conversation
+            conversation.id = UUID()
+            if conversation.pendingHandoff != nil { conversation.pendingHandoff?.id = UUID() }
+            if let oldProject = conversation.projectID {
+                guard let newProject = projectIDs[oldProject] else { throw WorkspaceError.invalidArchive }
+                conversation.projectID = newProject
+            }
+            threads[index].conversation = conversation
+            for messageIndex in threads[index].messages.indices {
+                var message = threads[index].messages[messageIndex]
+                message.id = UUID()
+                if message.status == .generating { message.status = .interrupted }
+                message.attachments = try message.attachments.map { attachment in
+                    guard imageIDs.insert(attachment.id).inserted, let image = archive.images[attachment.id],
+                          image.count == attachment.bytes else { throw WorkspaceError.invalidArchive }
+                    let staged = try ImagePreparation.prepare(image, name: attachment.name)
+                    files.append(staged)
+                    return staged.attachment
+                }
+                threads[index].messages[messageIndex] = message
+            }
+        }
+        guard imageIDs == Set(archive.images.keys) else { throw WorkspaceError.invalidArchive }
+        var written: [URL] = []
+        do {
+            for file in files {
+                let target = url(for: file.attachment)
+                try file.data.write(to: target, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                written.append(target)
+            }
+            try transaction {
+                for var project in archive.projects {
+                    guard let id = projectIDs[project.id] else { throw WorkspaceError.invalidArchive }
+                    project.id = id
+                    _ = try write(project, entity: "Project", id: id as NSUUID)
+                }
+                for thread in threads {
+                    let record = try writeConversation(thread.conversation)
+                    for message in thread.messages { try writeMessage(message, conversation: record) }
+                }
+            }
+        } catch {
+            for target in written { try? FileManager.default.removeItem(at: target) }
+            throw error
+        }
+    }
+
+    private func writeConversation(_ conversation: Conversation) throws -> NSManagedObject {
+        let record = try write(conversation, entity: "Conversation", id: conversation.id as NSUUID)
+        record.setValue(conversation.title, forKey: "title")
+        record.setValue(conversation.modified, forKey: "modified")
+        record.setValue(conversation.archived, forKey: "archived")
+        let project = try conversation.projectID.flatMap { try find("Project", $0 as NSUUID) }
+        if conversation.projectID != nil && project == nil { throw WorkspaceError.missingRecord }
+        record.setValue(project, forKey: "project")
+        return record
+    }
+
+    private func writeMessage(_ message: Message, conversation: NSManagedObject) throws {
+        let record = try write(message, entity: "Message", id: message.id as NSUUID)
+        record.setValue(message.date, forKey: "date")
+        record.setValue(message.text, forKey: "text")
+        record.setValue(message.status.rawValue, forKey: "status")
+        record.setValue(conversation, forKey: "conversation")
+        for attachment in message.attachments {
+            let image = try write(attachment, entity: "Attachment", id: attachment.id as NSUUID)
+            image.setValue(record, forKey: "message")
+        }
+    }
+
+    private func recoverInterruptedMessages() throws {
+        let request = NSFetchRequest<NSManagedObject>(entityName: "Message")
+        request.predicate = NSPredicate(format: "status == %@", GenerationStatus.generating.rawValue)
+        try transaction {
+            for record in try context.fetch(request) {
+                var message = try read(Message.self, from: record)
+                message.status = .interrupted
+                record.setValue(message.status.rawValue, forKey: "status")
+                record.setValue(try encoder.encode(message), forKey: "payload")
+            }
+        }
+    }
+
+    private func removeOrphans() throws {
+        let live = try Set(all("Attachment").map { try read(Attachment.self, from: $0).filename })
+        let files = try FileManager.default.contentsOfDirectory(at: attachmentsDirectory, includingPropertiesForKeys: nil)
+        for file in files where file.pathExtension == "jpg" && !live.contains(file.lastPathComponent) {
+            try FileManager.default.removeItem(at: file)
+        }
+    }
+
+    private func all(_ entity: String) throws -> [NSManagedObject] {
+        try context.fetch(NSFetchRequest<NSManagedObject>(entityName: entity))
+    }
+
+    private func find(_ entity: String, _ id: NSObject) throws -> NSManagedObject? {
+        let request = NSFetchRequest<NSManagedObject>(entityName: entity)
+        request.predicate = NSPredicate(format: "id == %@", argumentArray: [id])
+        request.fetchLimit = 1
+        return try context.fetch(request).first
+    }
+
+    private func read<Value: Decodable>(_ type: Value.Type, from record: NSManagedObject) throws -> Value {
+        guard let data = record.value(forKey: "payload") as? Data else { throw WorkspaceError.missingRecord }
+        return try decoder.decode(type, from: data)
+    }
+
+    private func write<Value: Encodable>(_ value: Value, entity: String, id: NSObject) throws -> NSManagedObject {
+        let record = try find(entity, id) ?? NSEntityDescription.insertNewObject(forEntityName: entity, into: context)
+        record.setValue(id, forKey: "id")
+        record.setValue(try encoder.encode(value), forKey: "payload")
+        return record
+    }
+
+    private func transaction(_ work: () throws -> Void) throws {
+        do {
+            try work()
+            if context.hasChanges { try context.save() }
+        } catch {
+            context.rollback()
+            throw error
+        }
+    }
+}

@@ -1,0 +1,316 @@
+import Combine
+import SwiftUI
+import SwiftStreamingMarkdown
+import UIKit
+
+struct TranscriptView: View {
+    @ObservedObject var model: WorkspaceModel
+    @Environment(\.workspaceStyle) private var style
+    @State private var following = true
+    @State private var viewportHeight: CGFloat = 0
+
+    var body: some View {
+        ScrollViewReader { reader in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: style.metric(16)) {
+                    ForEach(model.messages) { message in
+                        MessageView(
+                            message: message, url: model.repository.url,
+                            response: model.response,
+                            isGenerating: model.activeGeneration == model.activeConversation?.id && message.status == .generating
+                        )
+                    }
+                    Color.clear.frame(height: 1)
+                        .id("end")
+                        .background {
+                            GeometryReader { geometry in
+                                Color.clear.preference(key: TranscriptEnd.self, value: geometry.frame(in: .named("transcript")).maxY)
+                            }
+                        }
+                }
+                .padding(.horizontal, style.gutter)
+                .padding(.top, style.metric(14))
+                .padding(.bottom, style.metric(5))
+            }
+            .coordinateSpace(name: "transcript")
+            .accessibilityIdentifier("transcriptViewport")
+            .background {
+                GeometryReader { geometry in
+                    Color.clear
+                        .onAppear { viewportHeight = geometry.size.height; reader.scrollTo("end", anchor: .bottom) }
+                        .onChange(of: geometry.size.height) { height in
+                            viewportHeight = height
+                            if following { reader.scrollTo("end", anchor: .bottom) }
+                        }
+                }
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { value in
+                if value.translation.height > 15 { following = false }
+            })
+            .onPreferenceChange(TranscriptEnd.self) { offset in
+                if let offset, offset <= viewportHeight + 20 { following = true }
+            }
+            .onReceive(model.response.$visibleText) { _ in
+                if following && model.activeGeneration == model.activeConversation?.id {
+                    DispatchQueue.main.async { if following { reader.scrollTo("end", anchor: .bottom) } }
+                }
+            }
+            .onChange(of: model.messages.count) { _ in
+                if following {
+                    DispatchQueue.main.async { reader.scrollTo("end", anchor: .bottom) }
+                }
+            }
+            .onChange(of: model.activeConversation?.id) { _ in
+                following = true
+                DispatchQueue.main.async { reader.scrollTo("end", anchor: .bottom) }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if !following {
+                    GlassIconButton(symbol: "arrow.down", label: "Jump to latest message") {
+                        following = true
+                        reader.scrollTo("end", anchor: .bottom)
+                    }
+                    .background { GlassSurface(material: .clear, radius: style.control / 2) }
+                    .padding(12)
+                }
+            }
+        }
+    }
+}
+
+private struct TranscriptEnd: PreferenceKey {
+    static var defaultValue: CGFloat? { nil }
+    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
+        value = nextValue() ?? value
+    }
+}
+
+private struct MessageView: View {
+    let message: Message
+    let url: (Attachment) -> URL
+    let response: LiveResponse
+    let isGenerating: Bool
+    @Environment(\.workspaceStyle) private var style
+    @State private var preview: Attachment?
+    @State private var showActions = false
+
+    var body: some View {
+        Group {
+            if message.role == .user { userContent }
+            else { messageContent.padding(style.metric(4)).frame(maxWidth: .infinity, alignment: .leading) }
+        }
+            .accessibilityAction(named: Text("Copy message")) { copyMessage() }
+            .sheet(isPresented: $showActions) {
+                GlassContextMenu(title: Text("Message options")) {
+                    if !message.text.isEmpty {
+                        GlassActionRow(title: "Copy message", symbol: "doc.on.doc") {
+                            copyMessage()
+                            showActions = false
+                        }
+                    }
+                    if message.provider != nil {
+                        if !message.text.isEmpty { GlassDivider() }
+                        VStack(alignment: .leading, spacing: style.metric(4)) {
+                            Text(providerName).workspaceFont(.subheadline, weight: .semibold)
+                            if let model = message.model { Text(model).workspaceFont(.caption, design: .monospaced) }
+                            if let routeLabel { routeLabel.workspaceFont(.caption) }
+                        }
+                        .foregroundStyle(style.secondary)
+                        .padding(.vertical, style.metric(9))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            }
+            .sheet(item: $preview) { item in
+                GlassSheet(title: Text(item.name)) {
+                    attachmentImage(item, fit: true)
+                        .padding(style.gutter)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+    }
+
+    private var userContent: some View {
+        HStack(alignment: .bottom, spacing: style.metric(4)) {
+            Spacer(minLength: style.metric(24))
+            VStack(alignment: .leading, spacing: style.metric(6)) {
+                if !message.attachments.isEmpty { attachmentsView }
+                if !message.text.isEmpty {
+                    Text(message.text).workspaceFont(.body).lineSpacing(style.metric(3)).textSelection(.enabled)
+                }
+            }
+            .padding(.horizontal, style.metric(12))
+            .padding(.vertical, style.metric(9))
+            .background { GlassContour(radius: style.metric(13)).fill(style.elevated.opacity(style.dark ? 0.8 : 1)) }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("You")
+            .accessibilityIdentifier("userMessageBubble")
+            GlassIconButton(symbol: "ellipsis", label: "Message options", quiet: true) { showActions = true }
+        }
+        .frame(maxWidth: 480, alignment: .trailing)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    private var messageContent: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: style.metric(7)) {
+                Text(message.role == .system ? "System" : "Assistant")
+                    .workspaceFont(.caption, weight: .semibold)
+                    .foregroundStyle(style.secondary)
+                Spacer(minLength: 0)
+                if !isGenerating && (!message.text.isEmpty || message.provider != nil) {
+                    GlassIconButton(symbol: "ellipsis", label: "Message options", quiet: true) { showActions = true }
+                        .accessibilityIdentifier("assistantMessageOptions")
+                }
+            }
+            if !message.attachments.isEmpty { attachmentsView }
+            if isGenerating {
+                LiveMessage(response: response)
+            } else if !message.text.isEmpty {
+                if message.role == .assistant {
+                    MarkdownView(text: message.text, config: workspaceMarkdown(style)).safeMessageLinks()
+                } else {
+                    Text(message.text).workspaceFont(.body).lineSpacing(4).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            if !isGenerating && message.status != .complete {
+                Text(statusTitle).workspaceFont(.caption).foregroundStyle(style.secondary)
+            }
+        }
+    }
+
+    private var attachmentsView: some View {
+        ScrollView(.horizontal) {
+            HStack {
+                ForEach(message.attachments) { item in
+                    Button { preview = item } label: {
+                        attachmentImage(item).frame(width: style.metric(92), height: style.metric(74)).clipped()
+                            .clipShape(GlassContour(radius: style.controlRadius))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text(item.name))
+                }
+            }
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    private var providerName: String {
+        if case .official(let destination) = message.hybridRoute { return destination.name }
+        return message.providerName ?? message.provider?.name ?? "Assistant"
+    }
+
+    private var routeLabel: Text? {
+        guard message.role == .assistant || message.provider != nil else { return nil }
+        switch message.hybridRoute {
+        case .official: return message.role == .assistant ? Text("Externally generated · Official App") : Text("Official App")
+        case .custom: return Text("Custom API · API billing")
+        case nil:
+            if message.provider == .openAI { return message.openAIBilling == .chatGPTPlan ? Text("ChatGPT plan") : Text("OpenAI API key") }
+            return message.provider == nil ? nil : Text("Native API · API billing")
+        }
+    }
+
+    private func copyMessage() {
+        if !message.text.isEmpty { UIPasteboard.general.string = message.text }
+    }
+
+    private var statusTitle: LocalizedStringKey {
+        switch message.status {
+        case .stopped: return "Stopped"
+        case .failed: return "Generation failed"
+        case .interrupted, .generating: return "Interrupted"
+        case .complete: return ""
+        }
+    }
+
+    @ViewBuilder
+    private func attachmentImage(_ item: Attachment, fit: Bool = false) -> some View {
+        if let image = UIImage(contentsOfFile: url(item).path) {
+            Image(uiImage: image).resizable().aspectRatio(contentMode: fit ? .fit : .fill)
+        } else {
+            Image(systemName: "photo.badge.exclamationmark")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(style.elevated)
+                .accessibilityLabel("Image unavailable")
+        }
+    }
+}
+
+private struct LiveMessage: View {
+    @ObservedObject var response: LiveResponse
+    @Environment(\.workspaceStyle) private var style
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if response.visibleText.isEmpty {
+            HStack(spacing: 9) {
+                ProgressView().controlSize(.small).accessibilityHidden(true)
+                Text("Waiting for response").workspaceFont(.caption).foregroundStyle(style.secondary)
+            }
+        } else {
+            StreamedMarkdownView(
+                source: MarkdownUpdates(snapshots: response.snapshots),
+                config: workspaceMarkdown(style, animate: !reduceMotion)
+            )
+                .safeMessageLinks()
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+private func workspaceMarkdown(_ style: WorkspaceStyle, animate: Bool = false) -> MarkdownRenderConfig {
+    func font(_ value: UIFont) -> UIFont { value.withSize(style.metric(value.pointSize)) }
+    func fonts(_ value: TextFonts) -> TextFonts {
+        TextFonts(normal: font(value.normal), italic: value.italic.map(font), bold: value.bold.map(font),
+                  boldItalic: value.boldItalic.map(font), preferredLetterSpacing: value.preferredLetterSpacing.map(style.metric),
+                  preferredLineHeight: value.preferredLineHeight.map(style.metric))
+    }
+    func textStyle(_ value: MarkdownRenderConfig.MarkdownTextStyle) -> MarkdownRenderConfig.MarkdownTextStyle {
+        .init(textFonts: fonts(value.textFonts), textColor: value.textColor)
+    }
+    let heading = MarkdownRenderConfig.defaultHeadingStyle
+    let inline = MarkdownRenderConfig.defaultInlineStyle
+    let table = MarkdownRenderConfig.defaultTableStyle
+    let code = CodeBlockConfig.default
+    return MarkdownRenderConfig(
+        shouldAnimateText: animate,
+        blockQuoteStyle: textStyle(MarkdownRenderConfig.defaultBlockQuoteStyle),
+        headingStyle: .init(h1Font: fonts(heading.h1Font), h2Font: fonts(heading.h2Font), h3Font: fonts(heading.h3Font),
+                            h4Font: fonts(heading.h4Font), h5Font: fonts(heading.h5Font), h6Font: fonts(heading.h6Font),
+                            textColor: heading.textColor),
+        orderedListStyle: textStyle(MarkdownRenderConfig.defaultOrderedListStyle),
+        paragraphStyle: textStyle(MarkdownRenderConfig.defaultParagraphStyle),
+        tableStyle: .init(textFonts: fonts(table.textFonts), headerTextColor: table.headerTextColor,
+                          regularTextColor: table.regularTextColor, headerBackgroundColor: table.headerBackgroundColor,
+                          borderColor: table.borderColor, actionButtonColor: table.actionButtonColor),
+        inlineStyle: .init(boldTextColor: inline.boldTextColor, linkTextFont: font(inline.linkTextFont), linkTextColor: inline.linkTextColor,
+                           linkUnderlineStyle: inline.linkUnderlineStyle, codeTextFont: font(inline.codeTextFont), codeTextColor: inline.codeTextColor,
+                           codeBackgroundColor: inline.codeBackgroundColor, codeUnderlineColor: inline.codeUnderlineColor),
+        codeBlockConfig: CodeBlockConfig(backgroundColor: style.panel, foregroundColor: style.secondary,
+                                         codeTextFonts: fonts(code.codeTextFonts), chromeTextFonts: fonts(code.chromeTextFonts)),
+        blockSpacing: style.metric(16)
+    )
+}
+
+private struct MarkdownUpdates: StreamedMarkdownSource {
+    let snapshots: CurrentValueSubject<String, Never>
+
+    var text: AsyncStream<String> {
+        AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
+            let subscription = snapshots.sink { continuation.yield($0) }
+            continuation.onTermination = { _ in subscription.cancel() }
+        }
+    }
+}
+
+private extension View {
+    func safeMessageLinks() -> some View {
+        environment(\.openURL, OpenURLAction { url in
+            guard let scheme = url.scheme?.lowercased(), ["https", "http"].contains(scheme) else { return .discarded }
+            return .systemAction
+        })
+    }
+}

@@ -1,0 +1,16 @@
+[
+  {"prefix":"gpt-6.2","vision":true,"tools":true},
+  {"prefix":"gpt-6.1","vision":true,"tools":true},
+  {"prefix":"gpt-6","vision":true,"tools":true},
+  {"prefix":"gpt-5.6","vision":true,"tools":true},
+  {"prefix":"gpt-5.5","vision":true,"tools":true},
+  {"prefix":"gpt-5.4","vision":true,"tools":true},
+  {"prefix":"gpt-5.3","vision":true,"tools":true},
+  {"prefix":"gpt-5.2","vision":true,"tools":true},
+  {"prefix":"gpt-5.1","vision":true,"tools":true},
+  {"prefix":"gpt-5","vision":true,"tools":true},
+  {"prefix":"gpt-4.1","vision":true,"tools":true,"contextLimit":1047576,"outputLimit":32768},
+  {"prefix":"gpt-4o","vision":true,"tools":true,"contextLimit":128000,"outputLimit":16384},
+  {"prefix":"o3","vision":true,"tools":true},
+  {"prefix":"o4","vision":true,"tools":true}
+]

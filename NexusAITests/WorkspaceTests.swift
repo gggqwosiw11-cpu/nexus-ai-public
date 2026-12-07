@@ -1,0 +1,165 @@
+import XCTest
+import UIKit
+@testable import NexusAI
+
+final class WorkspaceTests: XCTestCase {
+    @MainActor
+    func testSelectedImageFileIsBoundedAndUsesImagePreparation() async throws {
+        let directory = freshDirectory()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("sample.png")
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { _ in }
+        try XCTUnwrap(image.pngData()).write(to: url)
+        let data = try ImagePreparation.readSelectedFile(url)
+        XCTAssertEqual(try ImagePreparation.prepare(data, name: url.lastPathComponent).attachment.name, "sample.png")
+        let file = try FileHandle(forWritingTo: url)
+        try file.truncate(atOffset: UInt64(ImagePreparation.maximumInput + 1))
+        try file.close()
+        XCTAssertThrowsError(try ImagePreparation.readSelectedFile(url))
+    }
+
+    @MainActor
+    func testEveryInterfaceScalePersistsWithoutResettingDraftRoute() async throws {
+        let path = freshDirectory()
+        defer { try? FileManager.default.removeItem(at: path) }
+        let repository = try WorkspaceRepository(directory: path)
+        let model = try WorkspaceModel(repository: repository, credentials: FixtureCredentials(), providers: [])
+        XCTAssertEqual(model.preferences.effectiveInterfaceScale, 100)
+        model.selectModel(provider: .gemini, id: "gemini", route: .official(.gemini))
+        model.draft = "Keep this draft"
+        for value in stride(from: 80, through: 120, by: 5) {
+            model.setInterfaceScale(value)
+            XCTAssertEqual(model.preferences.effectiveInterfaceScale, value)
+            XCTAssertEqual(try repository.preferences().effectiveInterfaceScale, value)
+            XCTAssertEqual(model.draftHybridRoute, .official(.gemini))
+            XCTAssertEqual(model.draft, "Keep this draft")
+        }
+        XCTAssertEqual(try WorkspaceRepository(directory: path).preferences().effectiveInterfaceScale, 120)
+        XCTAssertEqual(InterfaceScale.normalized(113), 115)
+        XCTAssertEqual(InterfaceScale.normalized(Int.max), 120)
+        XCTAssertEqual(InterfaceScale.normalized(Int.min), 80)
+    }
+
+    @MainActor
+    func testSQLiteRestoresPartialOutputAndSearchAfterRestart() async throws {
+        let path = freshDirectory()
+        defer { try? FileManager.default.removeItem(at: path) }
+        let conversation = Conversation(title: "Résumé", provider: .openAI, model: "test")
+        let initial = try WorkspaceRepository(directory: path)
+        let user = Message(role: .user, text: "Look for the Needle")
+        let partial = Message(role: .assistant, text: "Saved partial", status: .generating)
+        try initial.saveTurn(conversation, user: user, assistant: partial, images: [])
+        let reopened = try WorkspaceRepository(directory: path)
+        XCTAssertEqual(try reopened.conversations(matching: "resume").first?.id, conversation.id)
+        XCTAssertEqual(try reopened.conversations(matching: "needle").first?.id, conversation.id)
+        let restored = try XCTUnwrap(reopened.messages(in: conversation.id).first(where: { $0.id == partial.id }))
+        XCTAssertEqual(restored.text, "Saved partial")
+        XCTAssertEqual(restored.status, .interrupted)
+    }
+
+    @MainActor
+    func testArchiveRoundTripRetainsAttachmentsAndProjectWithoutOverwriting() async throws {
+        let sourcePath = freshDirectory()
+        let targetPath = freshDirectory()
+        defer {
+            try? FileManager.default.removeItem(at: sourcePath)
+            try? FileManager.default.removeItem(at: targetPath)
+        }
+        let source = try WorkspaceRepository(directory: sourcePath)
+        let project = Project(name: "Demo", instructions: "Summarize")
+        try source.save(project)
+        let conversation = Conversation(title: "Photo", provider: .gemini, model: "gemini-test", projectID: project.id)
+        let sample = UIGraphicsImageRenderer(size: CGSize(width: 50, height: 50)).image { context in
+            UIColor.red.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 50, height: 50))
+        }
+        let photo = try ImagePreparation.prepare(sample, name: "Sample")
+        let user = Message(role: .user, text: "Image fixture", attachments: [photo.attachment])
+        let assistant = Message(role: .assistant, text: "Response")
+        try source.saveTurn(conversation, user: user, assistant: assistant, images: [photo])
+        let target = try WorkspaceRepository(directory: targetPath)
+        let archive = try source.export()
+        try target.importArchive(archive)
+        try target.importArchive(archive)
+        let restored = try target.conversations()
+        XCTAssertEqual(restored.count, 2)
+        XCTAssertEqual(Set(restored.map(\.id)).count, 2)
+        XCTAssertFalse(restored.map(\.id).contains(conversation.id))
+        let thread = try XCTUnwrap(restored.first)
+        let attachment = try XCTUnwrap(target.messages(in: thread.id).flatMap(\.attachments).first)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: target.url(for: attachment).path))
+        let restoredProject = try XCTUnwrap(thread.projectID)
+        try target.deleteProject(restoredProject)
+        XCTAssertNil(try target.conversations().first(where: { $0.id == thread.id })?.projectID)
+        try target.deleteConversation(thread.id)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: target.url(for: attachment).path))
+    }
+
+    @MainActor
+    func testInvalidArchiveDoesNotMutateHistory() async throws {
+        let path = freshDirectory()
+        defer { try? FileManager.default.removeItem(at: path) }
+        let repository = try WorkspaceRepository(directory: path, inMemory: true)
+        XCTAssertThrowsError(try repository.importArchive(Data("{}".utf8)))
+        XCTAssertEqual(try repository.conversations(), [])
+    }
+
+    @MainActor
+    func testStopKeepsPartialResponseInConversation() async throws {
+        let path = freshDirectory()
+        defer { try? FileManager.default.removeItem(at: path) }
+        let repository = try WorkspaceRepository(directory: path, inMemory: true)
+        let adapter = PausingProvider()
+        let model = try WorkspaceModel(
+            repository: repository, credentials: FixtureCredentials(), providers: [adapter]
+        )
+        await model.connect(.openAI)
+        model.draft = "Hello"
+        XCTAssertTrue(model.canSend)
+        model.send()
+        for _ in 0..<100 {
+            if !model.response.visibleText.isEmpty { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertEqual(model.response.visibleText, "Partial reply")
+        model.stop()
+        for _ in 0..<100 {
+            if model.activeGeneration == nil { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        let id = try XCTUnwrap(model.activeConversation?.id)
+        let messages = try repository.messages(in: id)
+        XCTAssertEqual(messages.map(\.text), ["Hello", "Partial reply"])
+        XCTAssertEqual(messages.last?.status, .stopped)
+    }
+
+    private func freshDirectory() -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("NexusTest-" + UUID().uuidString)
+    }
+}
+
+private struct FixtureCredentials: CredentialStore {
+    func key(for provider: ProviderID) throws -> String? { "fixture-key" }
+    func set(_ key: String, for provider: ProviderID) throws {}
+    func remove(_ provider: ProviderID) throws {}
+}
+
+@MainActor
+private struct PausingProvider: AIProvider {
+    let id = ProviderID.openAI
+
+    func availableModels(_ key: String) async throws -> [AIModel] {
+        [AIModel(provider: id, id: "fixture", name: "Fixture", summary: "", vision: false)]
+    }
+
+    func sendMessage(_ request: ChatRequest, key: String, emit: (GenerationEvent) -> Void) async throws {
+        XCTFail("The test expects a streamed request")
+    }
+
+    func streamMessage(_ request: ChatRequest, key: String, emit: (GenerationEvent) -> Void) async throws {
+        emit(.text("Partial reply"))
+        try await Task.sleep(nanoseconds: 10_000_000_000)
+        emit(.completed)
+    }
+}

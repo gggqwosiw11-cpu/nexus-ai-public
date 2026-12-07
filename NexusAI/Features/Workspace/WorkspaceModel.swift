@@ -1,0 +1,727 @@
+import Combine
+import SwiftUI
+
+@MainActor
+final class WorkspaceModel: ObservableObject {
+    @Published private(set) var conversations: [Conversation] = []
+    @Published private(set) var projects: [Project] = []
+    @Published private(set) var messages: [Message] = []
+    @Published private(set) var activeConversation: Conversation?
+    @Published private(set) var preferences: Preferences
+    @Published private(set) var providerSettings: [ProviderID: ProviderSettings] = [:]
+    @Published private(set) var connectedKeys: Set<ProviderID> = []
+    @Published private(set) var checkingProviders: Set<ProviderID> = []
+    @Published private(set) var draftProvider: ProviderID
+    @Published private(set) var draftModel: String
+    @Published private(set) var draftOpenAIBilling: OpenAIBilling
+    @Published private(set) var draftHybridRoute: HybridRoute?
+    @Published private(set) var customProviders: [CustomProvider] = []
+    @Published var displayedHandoff: HandoffPresentation?
+    @Published private(set) var chatGPTConnection: ChatGPTConnection
+    @Published private(set) var chatGPTAccount: String?
+    @Published private(set) var chatGPTModels: [AIModel] = []
+    @Published private(set) var workingOnChatGPT = false
+    @Published var confirmChatGPTPlan = false
+    @Published private(set) var showManageUsageOnError = false
+    @Published private(set) var draftProject: UUID?
+    private(set) var draftSessionID = UUID()
+    @Published private(set) var images: [StagedImage] = []
+    @Published private(set) var activeGeneration: UUID?
+    @Published var draft = ""
+    @Published var errorMessage: String?
+    @Published private(set) var planErrorDiagnostics: String?
+    let response = LiveResponse()
+
+    let repository: WorkspaceRepository
+    private let credentials: CredentialStore
+    private let providers: [ProviderID: any AIProvider]
+    private let chatGPT: ChatGPTSession?
+    private let chatGPTProvider: (any AIProvider)?
+    private let customCredentials: CustomCredentialStore
+    private let customTransport: ProviderTransport
+    private let planDiagnostics: PlanDiagnostics?
+    private var signingIn: Task<Void, Never>?
+    private var draftCache: [UUID: (String, [StagedImage])] = [:]
+    private var generation: Task<Void, Never>?
+    private var flushPartial: (() -> Void)?
+
+    init(
+        repository: WorkspaceRepository, credentials: CredentialStore, providers: [any AIProvider],
+        chatGPT: ChatGPTSession? = nil, chatGPTProvider: (any AIProvider)? = nil,
+        customCredentials: CustomCredentialStore = KeychainCredentials(), customTransport: ProviderTransport = HTTPProviderTransport(),
+        planDiagnostics: PlanDiagnostics? = nil
+    ) throws {
+        self.repository = repository
+        self.credentials = credentials
+        self.providers = Dictionary(uniqueKeysWithValues: providers.map { ($0.id, $0) })
+        self.chatGPT = chatGPT
+        self.chatGPTProvider = chatGPTProvider
+        self.customCredentials = customCredentials
+        self.customTransport = customTransport
+        self.planDiagnostics = planDiagnostics
+        chatGPTConnection = chatGPT?.connection ?? .verificationRequired
+        chatGPTAccount = chatGPT?.accountLabel
+        let preferences = try repository.preferences()
+        self.preferences = preferences
+        draftProvider = preferences.provider
+        draftModel = preferences.model
+        draftOpenAIBilling = preferences.openAIBilling ?? .apiKey
+        customProviders = try repository.customProviders()
+        for provider in ProviderID.allCases {
+            providerSettings[provider] = try repository.settings(for: provider)
+            if (try? credentials.key(for: provider)) != nil { connectedKeys.insert(provider) }
+        }
+        try refresh()
+        if let id = preferences.lastConversationID,
+           let previous = conversations.first(where: { $0.id == id }) {
+            activeConversation = previous
+            messages = try repository.messages(in: id)
+            draftProject = previous.projectID
+            draftProvider = previous.provider
+            draftModel = previous.model
+            draftOpenAIBilling = previous.effectiveOpenAIBilling
+            draftHybridRoute = previous.hybridRoute
+        } else {
+            draftModel = modelID(for: draftProvider, preferred: draftModel)
+        }
+    }
+
+    var model: AIModel? {
+        if case .custom = draftHybridRoute { return draftCustomProvider?.models.first { $0.id == draftModel }?.choice }
+        if draftHybridRoute != nil { return nil }
+        return catalog(for: draftProvider, openAIBilling: draftOpenAIBilling).first { $0.id == draftModel }
+    }
+    var officialDestination: ExternalDestination? {
+        if case .official(let destination) = draftHybridRoute { return destination }
+        return nil
+    }
+    var draftCustomProvider: CustomProvider? {
+        guard case .custom(let id) = draftHybridRoute else { return nil }
+        return customProviders.first { $0.id == id }
+    }
+    var draftProviderName: String {
+        officialDestination?.name ?? draftCustomProvider?.name ?? activeConversation?.providerName ?? draftProvider.name
+    }
+    var openAIBilling: OpenAIBilling { preferences.openAIBilling ?? .apiKey }
+    var usesChatGPTPlan: Bool { draftHybridRoute == nil && draftProvider == .openAI && draftOpenAIBilling == .chatGPTPlan }
+    var billingMismatch: Bool { draftHybridRoute == nil && draftProvider == .openAI && draftOpenAIBilling != openAIBilling }
+    var canUseChatGPTPlan: Bool { chatGPTConnection == .connected && chatGPTProvider != nil }
+    var hasChatGPTSession: Bool { chatGPT?.registration?.grant != nil }
+    var canSend: Bool {
+        if officialDestination != nil {
+            return generation == nil && activeConversation?.pendingHandoff == nil && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        if case .custom = draftHybridRoute {
+            return generation == nil && draftCustomProvider?.enabled == true && draftCustomProvider?.credentialID != nil &&
+                model != nil && (images.isEmpty || model?.vision == true) && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !images.isEmpty)
+        }
+        let configured = usesChatGPTPlan ? canUseChatGPTPlan : connectedKeys.contains(draftProvider)
+        return generation == nil && configured && !billingMismatch && model != nil && (images.isEmpty || model?.vision == true) &&
+            (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !images.isEmpty)
+    }
+    var omitsHistoricalImages: Bool {
+        model?.vision == false && messages.contains { !$0.attachments.isEmpty }
+    }
+
+    func report(_ error: Error) {
+        planErrorDiagnostics = nil
+        let planError = error as? ChatGPTPlanError
+        showManageUsageOnError = planError == .usageLimit || planError == .usageUnavailable || planError == .revocationUnconfirmed
+        errorMessage = error.localizedDescription
+    }
+
+    func catalog(for provider: ProviderID, openAIBilling: OpenAIBilling? = nil) -> [AIModel] {
+        if provider == .openAI, (openAIBilling ?? self.openAIBilling) == .chatGPTPlan { return chatGPTModels }
+        return providerSettings[provider]?.catalog ?? []
+    }
+
+    func search(_ query: String) -> [Conversation] {
+        do { return try repository.conversations(matching: query.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        catch { report(error); return [] }
+    }
+
+    func newConversation(project: UUID? = nil) {
+        rememberDraft()
+        draftSessionID = UUID()
+        activeConversation = nil
+        messages = []
+        draft = ""
+        images = []
+        draftProject = project
+        draftProvider = preferences.provider
+        draftHybridRoute = nil
+        draftOpenAIBilling = openAIBilling
+        draftModel = modelID(for: draftProvider, preferred: preferences.model)
+        rememberConversation(nil)
+    }
+
+    func open(_ conversation: Conversation) {
+        guard activeConversation?.id != conversation.id else { return }
+        do {
+            let loaded = try repository.messages(in: conversation.id)
+            rememberDraft()
+            draftSessionID = UUID()
+            activeConversation = conversation
+            messages = loaded
+            draftProject = conversation.projectID
+            draftProvider = conversation.provider
+            draftModel = conversation.model
+            draftOpenAIBilling = conversation.effectiveOpenAIBilling
+            draftHybridRoute = conversation.hybridRoute
+            draft = draftCache[conversation.id]?.0 ?? ""
+            images = draftCache[conversation.id]?.1 ?? []
+            rememberConversation(conversation.id)
+        } catch { report(error) }
+    }
+
+    func selectProvider(_ provider: ProviderID) {
+        selectModel(provider: provider, id: modelID(for: provider, preferred: preferences.model))
+    }
+
+    func selectModel(provider: ProviderID, id: String, route: HybridRoute? = nil, name: String? = nil) {
+        guard generation == nil else { return }
+        let billing = openAIBilling
+        if var conversation = activeConversation {
+            conversation.provider = provider
+            conversation.model = id
+            conversation.openAIBilling = route == nil && provider == .openAI ? billing : nil
+            conversation.hybridRoute = route
+            conversation.providerName = name
+            do {
+                try repository.save(conversation)
+                try refresh()
+            } catch { report(error); return }
+        }
+        draftProvider = provider
+        draftModel = id
+        draftOpenAIBilling = billing
+        draftHybridRoute = route
+    }
+
+    func updatePreferences(_ updated: Preferences) {
+        do {
+            try repository.save(updated)
+            preferences = updated
+            if activeConversation == nil {
+                if draftHybridRoute != nil { return }
+                draftProvider = updated.provider
+                draftOpenAIBilling = openAIBilling
+                draftModel = modelID(for: updated.provider, preferred: updated.model)
+            }
+        } catch { report(error) }
+    }
+
+    func setInterfaceScale(_ percent: Int) {
+        let percent = InterfaceScale.normalized(percent)
+        guard percent != preferences.effectiveInterfaceScale else { return }
+        var updated = preferences
+        updated.interfaceScale = percent
+        do { try repository.save(updated); preferences = updated }
+        catch { report(error) }
+    }
+
+    func updateConversationSettings(_ settings: GenerationSettings) {
+        guard var conversation = activeConversation else { return }
+        conversation.settings = settings
+        update(conversation)
+    }
+
+    func update(_ conversation: Conversation) {
+        do { try repository.save(conversation); try refresh() }
+        catch { report(error) }
+    }
+
+    func delete(_ conversation: Conversation) {
+        guard activeGeneration != conversation.id else { return }
+        do {
+            try repository.deleteConversation(conversation.id)
+            if activeConversation?.id == conversation.id { newConversation() }
+            draftCache[conversation.id] = nil
+            try refresh()
+        } catch { report(error) }
+    }
+
+    func save(_ project: Project) {
+        do { try repository.save(project); try refresh() }
+        catch { report(error) }
+    }
+
+    func delete(_ project: Project) {
+        do {
+            try repository.deleteProject(project.id)
+            if draftProject == project.id { draftProject = nil }
+            try refresh()
+        } catch { report(error) }
+    }
+
+    func clearHistory() {
+        guard generation == nil else { return }
+        do {
+            try repository.clearHistory()
+            newConversation()
+            draftCache.removeAll()
+            try refresh()
+        } catch { report(error) }
+    }
+
+    func importArchive(_ data: Data) {
+        do { try repository.importArchive(data); try refresh() }
+        catch { report(error) }
+    }
+
+    func addImage(_ image: StagedImage) {
+        guard model?.vision == true else { report(ProviderError.incompatibleImages); return }
+        guard images.count < ImagePreparation.maximumCount else { report(WorkspaceError.fileTooLarge); return }
+        images.append(image)
+    }
+
+    func removeImage(_ id: UUID) { images.removeAll { $0.id == id } }
+
+    func connect(_ provider: ProviderID, newKey: String? = nil) async {
+        guard provider != .openAI || openAIBilling == .apiKey else { report(ChatGPTPlanError.billingMismatch); return }
+        guard !checkingProviders.contains(provider), let adapter = providers[provider] else { return }
+        checkingProviders.insert(provider)
+        defer { checkingProviders.remove(provider) }
+        do {
+            let candidate = newKey?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = try candidate ?? credentials.key(for: provider)
+            guard let key else { throw CredentialError.missing }
+            guard !key.isEmpty, key.utf8.count <= 4096,
+                  key.utf8.allSatisfy({ (33...126).contains($0) }) else { throw CredentialError.invalid }
+            let catalog = try await adapter.validateCredentials(key)
+            try Task.checkCancellation()
+            guard provider != .openAI || openAIBilling == .apiKey else { return }
+            if newKey != nil {
+                try credentials.set(key, for: provider)
+                connectedKeys.insert(provider)
+            }
+            let settings = ProviderSettings(catalog: catalog, lastConnected: Date())
+            try repository.save(settings, for: provider)
+            providerSettings[provider] = settings
+            if draftProvider == provider && !billingMismatch && draftModel.isEmpty, let first = catalog.first {
+                selectModel(provider: provider, id: first.id)
+            }
+        } catch is CancellationError {
+        } catch { report(error) }
+    }
+
+    func removeCredential(_ provider: ProviderID) {
+        guard !checkingProviders.contains(provider) else { return }
+        do {
+            try credentials.remove(provider)
+            connectedKeys.remove(provider)
+            let settings = ProviderSettings()
+            try repository.save(settings, for: provider)
+            providerSettings[provider] = settings
+        } catch { report(error) }
+    }
+
+    func chooseOpenAIBilling(_ method: OpenAIBilling) {
+        guard generation == nil else { return }
+        guard method != .chatGPTPlan || canUseChatGPTPlan else { return }
+        var updated = preferences
+        updated.openAIBilling = method
+        if method != openAIBilling, updated.provider == .openAI { updated.model = "" }
+        updatePreferences(updated)
+    }
+
+    func signInWithChatGPT() {
+        guard signingIn == nil, !workingOnChatGPT, generation == nil, let chatGPT else { return }
+        workingOnChatGPT = true
+        signingIn = Task {
+            defer {
+                signingIn = nil
+                workingOnChatGPT = false
+            }
+            do {
+                try await chatGPT.signIn(requestConsent: chatGPTConnection == .consentRequired)
+                updateChatGPTConnection()
+                if canUseChatGPTPlan {
+                    chooseOpenAIBilling(.chatGPTPlan)
+                    confirmChatGPTPlan = chatGPT.registration?.confirmed == false
+                    try await loadChatGPTModels()
+                }
+            } catch is CancellationError {
+            } catch {
+                updateChatGPTConnection()
+                report(error)
+            }
+        }
+    }
+
+    func acknowledgeChatGPTPlan() {
+        do { try chatGPT?.confirmPlan() }
+        catch { report(error) }
+        confirmChatGPTPlan = false
+    }
+
+    func cancelChatGPTSignIn() { signingIn?.cancel() }
+
+    func refreshChatGPTModels() async {
+        guard !workingOnChatGPT, canUseChatGPTPlan else { return }
+        workingOnChatGPT = true
+        defer { workingOnChatGPT = false }
+        do { try await loadChatGPTModels() }
+        catch is CancellationError {}
+        catch {
+            handleChatGPTError(error)
+        }
+    }
+
+    func disconnectChatGPT() async {
+        guard !workingOnChatGPT, let chatGPT else { return }
+        workingOnChatGPT = true
+        defer {
+            updateChatGPTConnection()
+            workingOnChatGPT = false
+        }
+        if generationUsesChatGPT { generation?.cancel() }
+        chatGPTModels = []
+        chatGPTConnection = .signedOut
+        do { try await chatGPT.disconnect() }
+        catch { report(error) }
+    }
+
+    private var generationUsesChatGPT = false
+
+    private func loadChatGPTModels() async throws {
+        guard let chatGPT, let chatGPTProvider else { return }
+        let token = try await chatGPT.accessToken()
+        chatGPTModels = try await chatGPTProvider.availableModels(token)
+        if usesChatGPTPlan && !billingMismatch && draftModel.isEmpty, let first = chatGPTModels.first {
+            selectModel(provider: .openAI, id: first.id)
+        }
+    }
+
+    private func updateChatGPTConnection() {
+        chatGPTConnection = chatGPT?.connection ?? .verificationRequired
+        chatGPTAccount = chatGPT?.accountLabel
+        if chatGPTConnection != .connected { chatGPTModels = [] }
+    }
+
+    private func handleChatGPTError(_ error: Error) {
+        if (error as? ChatGPTPlanError) == .signInRequired {
+            do { try chatGPT?.requireReauthorization() }
+            catch { report(error); return }
+        }
+        updateChatGPTConnection()
+        report(error)
+    }
+
+    func stop() { generation?.cancel() }
+    func checkpoint() { flushPartial?() }
+
+    func send() {
+        guard generation == nil else { return }
+        if let officialDestination { startHandoff(officialDestination); return }
+        do {
+            guard !billingMismatch else { throw ChatGPTPlanError.billingMismatch }
+            let plan = usesChatGPTPlan
+            guard !plan || canUseChatGPTPlan else { throw ChatGPTPlanError.signInRequired }
+            guard let model else { throw ProviderError.noModel }
+            let adapter: any AIProvider
+            let key: String?
+            if case .custom = draftHybridRoute {
+                guard let config = draftCustomProvider, config.enabled, let id = config.credentialID,
+                      let secrets = try customCredentials.customSecrets(id) else { throw CustomProviderError.unavailable }
+                adapter = customAdapter(config, secrets)
+                key = secrets.key
+            } else {
+                guard let native = plan ? chatGPTProvider : providers[draftProvider] else { throw ProviderError.noModel }
+                adapter = native
+                key = plan ? nil : try credentials.key(for: draftProvider)
+            }
+            if !plan && key == nil { throw CredentialError.missing }
+            guard images.isEmpty || model.vision else { throw ProviderError.incompatibleImages }
+            let input = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !input.isEmpty || !images.isEmpty else { return }
+            var conversation = activeConversation ?? Conversation(
+                title: makeTitle(input), provider: draftProvider, model: draftModel,
+                projectID: draftProject, settings: preferences.chat,
+                openAIBilling: draftHybridRoute == nil && draftProvider == .openAI ? draftOpenAIBilling : nil,
+                hybridRoute: draftHybridRoute, providerName: draftCustomProvider?.name
+            )
+            let sentAt = Date()
+            conversation.modified = sentAt
+            let user = Message(role: .user, text: input, date: sentAt, attachments: images.map(\.attachment),
+                               provider: draftProvider, model: draftModel, openAIBilling: conversation.openAIBilling,
+                               hybridRoute: draftHybridRoute, providerName: draftCustomProvider?.name)
+            let assistant = Message(
+                role: .assistant, text: "", date: sentAt.addingTimeInterval(0.001), status: .generating,
+                provider: draftProvider, model: draftModel,
+                openAIBilling: conversation.openAIBilling, hybridRoute: draftHybridRoute, providerName: draftCustomProvider?.name
+            )
+            let request = try buildRequest(model: model, conversation: conversation, input: input)
+            try repository.saveTurn(conversation, user: user, assistant: assistant, images: images)
+            activeConversation = conversation
+            messages.append(contentsOf: [user, assistant])
+            draftCache[conversation.id] = nil
+            draft = ""
+            images = []
+            activeGeneration = conversation.id
+            generationUsesChatGPT = plan
+            response.reset()
+            generation = Task { await run(adapter, key: key, plan: plan, request: request, conversation: conversation, assistant: assistant) }
+            rememberConversation(conversation.id)
+            try refresh()
+        } catch { report(error) }
+    }
+
+    private func run(
+        _ adapter: any AIProvider, key: String?, plan: Bool, request: ChatRequest,
+        conversation: Conversation, assistant: Message
+    ) async {
+        var result = assistant
+        let clock = ContinuousClock()
+        var lastSaved = clock.now
+        var lastRendered = clock.now
+        var storageError: Error?
+        flushPartial = {
+            do { try self.repository.saveMessage(result, in: conversation.id) }
+            catch { storageError = error; self.generation?.cancel() }
+        }
+        defer {
+            flushPartial = nil
+            generation = nil
+            activeGeneration = nil
+            generationUsesChatGPT = false
+        }
+        let emit: (GenerationEvent) -> Void = { event in
+            switch event {
+            case .text(let delta):
+                result.text += delta
+                if self.response.visibleText.isEmpty || lastRendered.duration(to: clock.now) >= .milliseconds(50) {
+                    self.response.update(result.text)
+                    lastRendered = clock.now
+                }
+                if lastSaved.duration(to: clock.now) >= .milliseconds(750) {
+                    self.checkpoint()
+                    lastSaved = clock.now
+                }
+            case .metadata(let name, let value): result.metadata[name] = value
+            case .completed: result.status = .complete
+            }
+        }
+        do {
+            let credential: String
+            if plan {
+                planDiagnostics?.begin(model: request.model.id)
+                guard let chatGPT else { throw ChatGPTPlanError.signInRequired }
+                credential = try await chatGPT.accessToken()
+            } else {
+                guard let key else { throw CredentialError.missing }
+                credential = key
+            }
+            try Task.checkCancellation()
+            if plan || (conversation.settings.streaming && request.model.streaming) {
+                try await adapter.streamMessage(request, key: credential, emit: emit)
+            } else {
+                try await adapter.sendMessage(request, key: credential, emit: emit)
+            }
+            if result.status == .generating { throw ProviderError.interrupted }
+        } catch is CancellationError {
+            result.status = storageError == nil ? .stopped : .failed
+        } catch {
+            result.status = .failed
+            if plan {
+                handleChatGPTError(error)
+                planErrorDiagnostics = planDiagnostics?.summary
+            }
+            else { report(error) }
+        }
+        if let storageError { report(storageError) }
+        response.update(result.text)
+        do { try repository.saveMessage(result, in: conversation.id) }
+        catch { report(error) }
+        if activeConversation?.id == conversation.id, let index = messages.firstIndex(where: { $0.id == result.id }) {
+            messages[index] = result
+        }
+    }
+
+    private func buildRequest(model: AIModel, conversation: Conversation, input: String) throws -> ChatRequest {
+        var instructions = [
+            projects.first(where: { $0.id == conversation.projectID })?.instructions ?? "",
+            conversation.settings.instructions
+        ]
+        var turns: [ChatRequest.Turn] = []
+        var imageBytes = 0
+        let history = messages
+        for message in history {
+            if message.role == .system {
+                instructions.append(message.text)
+                continue
+            }
+            var attachments: [Data] = []
+            if model.vision {
+                for attachment in message.attachments {
+                    imageBytes += attachment.bytes
+                    guard imageBytes <= ImagePreparation.maximumRequestImages else { throw WorkspaceError.fileTooLarge }
+                    attachments.append(try Data(contentsOf: repository.url(for: attachment)))
+                }
+            }
+            if !message.text.isEmpty || !attachments.isEmpty {
+                turns.append(.init(role: message.role, text: message.text, images: attachments))
+            }
+        }
+        imageBytes += images.reduce(0) { $0 + $1.data.count }
+        guard imageBytes <= ImagePreparation.maximumRequestImages else { throw WorkspaceError.fileTooLarge }
+        turns.append(.init(role: .user, text: input, images: images.map(\.data)))
+        return ChatRequest(
+            model: model,
+            instructions: instructions.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.joined(separator: "\n\n"),
+            turns: turns,
+            maximumOutput: min(max(16, conversation.settings.maximumOutput), model.outputLimit ?? 32768)
+        )
+    }
+
+    private func refresh() throws {
+        conversations = try repository.conversations()
+        projects = try repository.projects()
+        if let id = activeConversation?.id {
+            activeConversation = conversations.first { $0.id == id }
+        }
+    }
+
+    private func modelID(for provider: ProviderID, preferred: String) -> String {
+        let catalog = catalog(for: provider)
+        return catalog.first { $0.id == preferred }?.id ?? catalog.first?.id ?? ""
+    }
+
+    private func rememberDraft() {
+        if let id = activeConversation?.id { draftCache[id] = (draft, images) }
+    }
+
+    private func rememberConversation(_ id: UUID?) {
+        guard preferences.lastConversationID != id else { return }
+        var updated = preferences
+        updated.lastConversationID = id
+        do {
+            try repository.save(updated)
+            preferences = updated
+        } catch { report(error) }
+    }
+
+    private func makeTitle(_ input: String) -> String {
+        let words = input.split(whereSeparator: \.isWhitespace).prefix(9).joined(separator: " ")
+        return words.isEmpty ? "Image conversation" : String(words.prefix(66))
+    }
+}
+
+extension WorkspaceModel {
+    func savedCustomSecrets(_ config: CustomProvider) throws -> CustomProviderSecrets? {
+        guard let id = config.credentialID else { return nil }
+        return try customCredentials.customSecrets(id)
+    }
+
+    func saveCustomProvider(_ config: CustomProvider, secrets: CustomProviderSecrets) throws {
+        var value = try config.validated()
+        let secrets = try secrets.validated()
+        let old = customProviders.first { $0.id == value.id }
+        let oldSecrets = try old.flatMap { try savedCustomSecrets($0) }
+        let changedSecrets = oldSecrets != secrets || old?.baseURL != value.baseURL
+        let credentialID = changedSecrets ? UUID() : old?.credentialID ?? UUID()
+        if changedSecrets { try customCredentials.saveCustomSecrets(secrets, id: credentialID) }
+        value.credentialID = credentialID
+        var updated = customProviders
+        if let index = updated.firstIndex(where: { $0.id == value.id }) { updated[index] = value }
+        else { updated.append(value) }
+        do { try repository.saveCustomProviders(updated) }
+        catch {
+            if changedSecrets { try? customCredentials.removeCustomSecrets(credentialID) }
+            throw error
+        }
+        customProviders = updated
+        if let oldID = old?.credentialID, oldID != credentialID { try customCredentials.removeCustomSecrets(oldID) }
+    }
+
+    func toggleCustomProvider(_ id: UUID) throws {
+        var updated = customProviders
+        guard let index = updated.firstIndex(where: { $0.id == id }) else { return }
+        updated[index].enabled.toggle()
+        try repository.saveCustomProviders(updated)
+        customProviders = updated
+    }
+
+    func deleteCustomProvider(_ id: UUID) throws {
+        guard let value = customProviders.first(where: { $0.id == id }) else { return }
+        let remaining = customProviders.filter { $0.id != id }
+        if let credentialID = value.credentialID { try customCredentials.removeCustomSecrets(credentialID) }
+        try repository.saveCustomProviders(remaining)
+        customProviders = remaining
+    }
+
+    func testCustomProvider(_ config: CustomProvider, secrets: CustomProviderSecrets, generation: Bool) async throws -> [AIModel] {
+        let value = try config.validated(requireModels: generation)
+        let secrets = try secrets.validated()
+        let adapter = customAdapter(value, secrets)
+        if !generation { return try await adapter.availableModels(secrets.key) }
+        guard let selected = value.models.first(where: { $0.id == value.defaultModel }) else { throw CustomProviderError.models }
+        let request = ChatRequest(model: selected.choice, instructions: "", turns: [.init(role: .user, text: "Reply with OK.", images: [])], maximumOutput: 32)
+        try await adapter.streamMessage(request, key: secrets.key) { _ in }
+        return []
+    }
+
+    private func customAdapter(_ config: CustomProvider, _ secrets: CustomProviderSecrets) -> CustomChatProvider {
+        CustomChatProvider(configuration: config, headers: secrets.headers, transport: customTransport)
+    }
+
+    var pendingHandoff: HandoffPresentation? {
+        guard let conversation = activeConversation, let session = conversation.pendingHandoff else { return nil }
+        return HandoffPresentation(conversationID: conversation.id, session: session)
+    }
+
+    private func startHandoff(_ destination: ExternalDestination) {
+        let input = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !input.isEmpty else { return }
+        do {
+            if let pendingHandoff { displayedHandoff = pendingHandoff; return }
+            var conversation = activeConversation ?? Conversation(title: makeTitle(input), provider: destination.provider,
+                model: destination.rawValue, projectID: draftProject, settings: preferences.chat, hybridRoute: .official(destination))
+            let session = PendingHandoff(destination: destination, prompt: input)
+            conversation.modified = Date()
+            conversation.pendingHandoff = session
+            let prompt = Message(role: .user, text: input, attachments: images.map(\.attachment), provider: destination.provider,
+                                 hybridRoute: .official(destination))
+            try repository.saveTurn(conversation, user: prompt, assistant: nil, images: images)
+            activeConversation = conversation
+            messages.append(prompt)
+            draftCache[conversation.id] = nil
+            draft = ""
+            images = []
+            displayedHandoff = HandoffPresentation(conversationID: conversation.id, session: session)
+            rememberConversation(conversation.id)
+            try refresh()
+        } catch { report(error) }
+    }
+
+    func finishHandoff(_ presentation: HandoffPresentation, response: String?, model actualModel: String) throws {
+        let destination = presentation.session.destination
+        let name = actualModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let reply = try response.map { text in
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  text.utf8.count <= 1_000_000, name.utf8.count <= 240 else { throw HandoffError.invalidResponse }
+            return Message(role: .assistant, text: text, provider: destination.provider,
+                           model: name.isEmpty ? nil : name, hybridRoute: .official(destination))
+        }
+        try repository.finishHandoff(presentation.id, in: presentation.conversationID, response: reply)
+        if displayedHandoff?.id == presentation.id { displayedHandoff = nil }
+        if activeConversation?.id == presentation.conversationID {
+            messages = try repository.messages(in: presentation.conversationID)
+        }
+        try refresh()
+    }
+}
+
+@MainActor
+final class LiveResponse: ObservableObject {
+    @Published private(set) var visibleText = ""
+    let snapshots = CurrentValueSubject<String, Never>("")
+
+    func reset() { update("") }
+    func update(_ text: String) {
+        if visibleText != text {
+            visibleText = text
+            snapshots.send(text)
+        }
+    }
+}

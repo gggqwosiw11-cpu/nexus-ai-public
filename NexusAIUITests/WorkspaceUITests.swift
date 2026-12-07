@@ -1,0 +1,236 @@
+import XCTest
+
+final class WorkspaceUITests: XCTestCase {
+    func testAttachmentMenuAndSystemPhotoPicker() {
+        let app = XCUIApplication()
+        app.launchArguments += ["--ui-testing", "--ui-testing-chat", "-AppleLanguages", "(en)"]
+        app.launch()
+        let attach = app.buttons["Attach images"]
+        XCTAssertTrue(attach.waitForExistence(timeout: 8))
+        attach.tap()
+        let photos = app.buttons["Photos"].firstMatch
+        XCTAssertTrue(photos.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["Camera"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["Files"].firstMatch.exists)
+        capture("15-attachment-menu", in: app)
+        photos.tap()
+        let cancel = app.buttons["Cancel"].firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout: 6))
+        capture("16-system-photo-picker", in: app)
+        cancel.tap()
+        XCTAssertTrue(attach.waitForExistence(timeout: 4))
+    }
+
+    func testLargestTextKeepsComposerControlsReachable() {
+        let app = XCUIApplication()
+        app.launchArguments += ["--ui-testing", "--ui-testing-chat", "--ui-testing-largest-text", "-AppleLanguages", "(en)"]
+        app.launch()
+        let field = app.textFields["messageInput"].firstMatch
+        let composer = field.exists ? field : app.textViews["messageInput"].firstMatch
+        XCTAssertTrue(composer.waitForExistence(timeout: 8))
+        composer.tap()
+        composer.typeText("First line\nSecond line")
+        app.buttons["composerScale"].tap()
+        let slider = app.sliders["interfaceScaleSlider"]
+        XCTAssertTrue(slider.waitForExistence(timeout: 4))
+        for (position, percent) in [(0.0, 80), (1.0, 120)] {
+            slider.adjust(toNormalizedSliderPosition: position)
+            capture("14-largest-text-keyboard-\(percent)", in: app)
+            let send = app.buttons["Send message"]
+            let models = app.buttons["modelSelector"]
+            XCTAssertTrue(app.keyboards.firstMatch.exists)
+            XCTAssertTrue(models.isHittable)
+            XCTAssertGreaterThanOrEqual(send.frame.minY, models.frame.maxY - 2)
+            XCTAssertLessThanOrEqual(send.frame.maxY, app.keyboards.firstMatch.frame.minY + 1)
+            XCTAssertTrue((composer.value as? String)?.contains("Second line") == true)
+        }
+    }
+
+    func testScaleAndKeyboardKeepDraft() {
+        let app = XCUIApplication()
+        app.launchArguments += ["--ui-testing", "--ui-testing-chat", "-AppleLanguages", "(en)"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Streaming in Swift"].waitForExistence(timeout: 8))
+        let field = app.textFields["messageInput"].firstMatch
+        let composer = field.exists ? field : app.textViews["messageInput"].firstMatch
+        composer.tap()
+        composer.typeText("First line\nSecond line")
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        XCTAssertTrue((composer.value as? String)?.contains("First line\nSecond line") == true)
+        let transcript = app.scrollViews["transcriptViewport"].firstMatch
+        XCTAssertTrue(transcript.exists)
+        XCTAssertGreaterThanOrEqual(transcript.frame.minY, app.buttons["openWorkspace"].frame.maxY)
+        XCTAssertLessThanOrEqual(transcript.frame.maxY, composer.frame.minY)
+        let originalModel = app.buttons["modelSelector"].label
+        capture("10-composer-native-keyboard", in: app)
+        app.buttons["composerScale"].tap()
+        let slider = app.sliders["interfaceScaleSlider"]
+        XCTAssertTrue(slider.waitForExistence(timeout: 4))
+        for (position, percent) in [(0.0, 80), (1.0, 120)] {
+            slider.adjust(toNormalizedSliderPosition: position)
+            XCTAssertEqual(app.staticTexts["interfaceScaleValue"].label, "\(percent)%")
+            XCTAssertTrue(app.keyboards.firstMatch.exists)
+            XCTAssertEqual(app.buttons["modelSelector"].label, originalModel)
+            XCTAssertTrue((composer.value as? String)?.contains("Second line") == true)
+            XCTAssertLessThanOrEqual(app.buttons["Send message"].frame.maxY, app.keyboards.firstMatch.frame.minY + 1)
+            capture("11-focused-scale-\(percent)", in: app)
+        }
+        slider.adjust(toNormalizedSliderPosition: 0.5)
+        app.buttons["openWorkspace"].tap()
+        XCTAssertTrue(app.textFields["historySearch"].waitForExistence(timeout: 4))
+        let drawer = app.descendants(matching: .any)["fullScreenWorkspace"].firstMatch
+        XCTAssertTrue(drawer.exists)
+        let window = app.windows.firstMatch.frame
+        XCTAssertEqual(drawer.frame.width, window.width, accuracy: 3)
+        XCTAssertGreaterThan(drawer.frame.height, window.height * 0.82)
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        capture("12-full-screen-workspace", in: app)
+        app.buttons["workspaceSettings"].tap()
+        XCTAssertTrue(app.sliders["interfaceScaleSlider"].waitForExistence(timeout: 5))
+        capture("13-interface-scale-settings", in: app)
+    }
+
+    func testOfficialGeminiHandoffCopiesAndImportsResponse() {
+        let app = XCUIApplication()
+        app.launchArguments += ["--ui-testing", "-AppleLanguages", "(en)"]
+        app.launch()
+        app.buttons["modelSelector"].tap()
+        app.buttons["Gemini"].tap()
+        app.buttons["official-option-gemini"].tap()
+        let field = app.textFields["messageInput"].firstMatch
+        let composer = field.exists ? field : app.textViews["messageInput"].firstMatch
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        composer.tap()
+        composer.typeText("Fixture prompt")
+        app.buttons["Send message"].tap()
+        let copy = app.buttons["Copy Prompt"]
+        XCTAssertTrue(copy.waitForExistence(timeout: 5))
+        copy.tap()
+        XCTAssertTrue(app.buttons["Prompt copied"].exists)
+        let response = app.textViews["Response to import"]
+        if !response.isHittable { app.swipeUp() }
+        response.tap()
+        response.typeText("Fixture external response")
+        XCTAssertEqual(response.value as? String, "Fixture external response")
+        let confirm = app.buttons["Confirm Import"]
+        if !confirm.isHittable { app.swipeUp() }
+        confirm.tap()
+        XCTAssertTrue(app.buttons["assistantMessageOptions"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["Externally generated · Official App"].exists)
+        app.buttons["assistantMessageOptions"].tap()
+        XCTAssertTrue(app.staticTexts["Externally generated · Official App"].waitForExistence(timeout: 5))
+    }
+
+    func testWorkspaceDrawerSearchAndSettings() {
+        let app = XCUIApplication()
+        app.launchArguments += ["--ui-testing", "-AppleLanguages", "(en)"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Start a conversation"].waitForExistence(timeout: 8))
+        capture("01-workspace", in: app)
+        let message = app.textFields["messageInput"].firstMatch
+        let composer = message.exists ? message : app.textViews["messageInput"].firstMatch
+        XCTAssertTrue(composer.exists)
+        composer.tap()
+        composer.typeText("Draft")
+        capture("02-keyboard", in: app)
+        app.buttons["openWorkspace"].tap()
+        XCTAssertTrue(app.textFields["historySearch"].waitForExistence(timeout: 4))
+        capture("03-drawer", in: app)
+        app.textFields["historySearch"].tap()
+        app.textFields["historySearch"].typeText("nothing")
+        let empty = app.staticTexts["historyEmpty"]
+        XCTAssertTrue(empty.waitForExistence(timeout: 6), app.debugDescription)
+        XCTAssertEqual(empty.label, "No results")
+        app.buttons["workspaceSettings"].tap()
+        XCTAssertTrue(app.staticTexts["Settings"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.buttons["Default provider"].exists)
+        capture("04-settings", in: app)
+        let haptics = app.buttons["Haptics"]
+        XCTAssertEqual(haptics.value as? String, "On")
+        haptics.tap()
+        XCTAssertEqual(haptics.value as? String, "Off")
+        app.buttons["provider-openAI"].tap()
+        XCTAssertTrue(app.secureTextFields["API key"].waitForExistence(timeout: 4))
+        capture("05-provider", in: app)
+        app.buttons["Done"].firstMatch.tap()
+        let appearance = app.buttons["Appearance"]
+        XCTAssertTrue(appearance.waitForExistence(timeout: 4))
+        appearance.tap()
+        app.buttons["Light"].tap()
+        XCTAssertEqual(appearance.value as? String, "Light")
+        capture("08-light-settings", in: app)
+    }
+
+    func testCanCreateAndBrowseProject() {
+        let app = XCUIApplication()
+        app.launchArguments += ["--ui-testing", "-AppleLanguages", "(en)"]
+        app.launch()
+        app.buttons["openWorkspace"].tap()
+        tapTrailingDrawerButton(app.buttons["newProject"], in: app)
+        let name = app.textFields["editorName"]
+        XCTAssertTrue(name.waitForExistence(timeout: 8), app.debugDescription)
+        name.tap()
+        name.typeText("Field notes")
+        app.buttons["editorSave"].tap()
+        XCTAssertTrue(app.buttons["Field notes"].waitForExistence(timeout: 4))
+    }
+
+    func testGlassTranscriptAndModelSelector() {
+        let app = XCUIApplication()
+        app.launchArguments += ["--ui-testing", "--ui-testing-chat", "-AppleLanguages", "(en)"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Streaming in Swift"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Show me how to store a partial response in Swift."].exists)
+        XCTAssertFalse(app.staticTexts["OpenAI API key · API billing"].exists)
+        XCTAssertFalse(app.staticTexts["Sends chat history and supported images to OpenAI"].exists)
+        XCTAssertFalse(app.scrollViews["transcriptViewport"].staticTexts["Swift example"].exists)
+        capture("06-transcript", in: app)
+        app.buttons["modelSelector"].tap()
+        XCTAssertTrue(app.staticTexts["Models"].waitForExistence(timeout: 4))
+        app.buttons["Gemini"].tap()
+        let gemini = app.buttons["model-option-gemini-fixture"]
+        XCTAssertTrue(gemini.waitForExistence(timeout: 5))
+        capture("07-models", in: app)
+        gemini.tap()
+        XCTAssertTrue(app.staticTexts["Streaming in Swift"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["modelSelector"].label.contains("Gemini example"))
+    }
+
+    func testGlassConversationMenuArchivesAndRestoresHistory() {
+        let app = XCUIApplication()
+        app.launchArguments += ["--ui-testing", "--ui-testing-chat", "-AppleLanguages", "(en)"]
+        app.launch()
+        app.buttons["openWorkspace"].tap()
+        let menu = app.buttons["Conversation options"]
+        tapTrailingDrawerButton(menu, in: app)
+        let archive = app.buttons["Archive"]
+        XCTAssertTrue(archive.waitForExistence(timeout: 5))
+        capture("09-conversation-menu", in: app)
+        archive.tap()
+        let empty = app.staticTexts["historyEmpty"]
+        XCTAssertTrue(empty.waitForExistence(timeout: 5))
+        XCTAssertEqual(empty.label, "No conversations")
+        app.buttons["Show archived history"].tap()
+        menu.tap()
+        app.buttons["Restore"].tap()
+        XCTAssertTrue(empty.waitForExistence(timeout: 5))
+        app.buttons["Show active history"].tap()
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+    }
+
+    private func capture(_ name: String, in app: XCUIApplication) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    private func tapTrailingDrawerButton(_ button: XCUIElement, in app: XCUIApplication) {
+        let trailingRegion = app.windows.firstMatch.frame.width * 0.75
+        let positioned = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            button.exists && button.isHittable && button.frame.midX > trailingRegion
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [positioned], timeout: 5), .completed, app.debugDescription)
+        button.tap()
+    }
+}

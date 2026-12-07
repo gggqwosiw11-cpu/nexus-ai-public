@@ -1,0 +1,343 @@
+import SwiftUI
+
+struct GlassPress: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.975 : 1)
+            .brightness(configuration.isPressed ? 0.12 : 0)
+            .opacity(enabled ? 1 : 0.48)
+            .animation(reduceMotion ? nil : GlassTokens.motion, value: configuration.isPressed)
+    }
+}
+
+struct GlassIconButton: View {
+    let symbol: String
+    let label: LocalizedStringKey
+    var filled = false
+    var quiet = false
+    var action: () -> Void
+    @Environment(\.workspaceStyle) private var style
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: style.metric(quiet ? 14 : 16), weight: .semibold))
+                .frame(width: style.control, height: style.control)
+                .foregroundStyle(filled ? style.background : style.text)
+                .background {
+                    if filled { Circle().fill(style.text) }
+                    else if !quiet { GlassCardSurface(radius: style.control / 2) }
+                }
+                .contentShape(Circle())
+        }
+        .buttonStyle(GlassPress())
+        .accessibilityLabel(label)
+    }
+}
+
+struct GlassButton: View {
+    let title: LocalizedStringKey
+    let symbol: String
+    var prominent = false
+    var action: () -> Void
+    @Environment(\.workspaceStyle) private var style
+
+    var body: some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol)
+                .workspaceFont(.subheadline, weight: .semibold)
+                .frame(minHeight: style.control)
+                .padding(.horizontal, 14)
+                .background {
+                    if prominent { GlassContour(radius: style.controlRadius).fill(style.text) }
+                    else { GlassCardSurface(radius: style.controlRadius) }
+                }
+                .foregroundStyle(prominent ? style.background : style.text)
+                .contentShape(GlassContour(radius: style.controlRadius))
+        }
+        .buttonStyle(GlassPress())
+    }
+}
+
+struct GlassTextField<Content: View>: View {
+    var symbol: String? = nil
+    @ViewBuilder var content: Content
+    @Environment(\.workspaceStyle) private var style
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if let symbol { Image(systemName: symbol).foregroundStyle(style.secondary).accessibilityHidden(true) }
+            content.textFieldStyle(.plain)
+        }
+        .workspaceFont(.subheadline)
+        .padding(.horizontal, 13)
+        .frame(minHeight: style.control)
+        .background { GlassCardSurface(radius: style.controlRadius) }
+    }
+}
+
+struct GlassToggle: View {
+    let title: LocalizedStringKey
+    @Binding var isOn: Bool
+    @Environment(\.workspaceStyle) private var style
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button {
+            withAnimation(reduceMotion ? nil : GlassTokens.motion) { isOn.toggle() }
+        } label: {
+            HStack(spacing: 12) {
+                Text(title)
+                Spacer()
+                ZStack(alignment: isOn ? .trailing : .leading) {
+                    Capsule().fill(isOn ? style.text : style.pressed)
+                    Capsule().strokeBorder(style.text.opacity(isOn ? 0.12 : 0.22))
+                    Circle()
+                        .fill(isOn ? style.background : style.text)
+                        .frame(width: 20, height: 20)
+                        .padding(4)
+                }
+                .frame(width: 49, height: 28)
+                .accessibilityHidden(true)
+            }
+            .frame(minHeight: style.control)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(GlassPress())
+        .accessibilityLabel(title)
+        .accessibilityValue(isOn ? Text("On") : Text("Off"))
+    }
+}
+
+struct GlassChoice<Value: Hashable>: Identifiable {
+    let id: Value
+    let label: Text
+}
+
+struct GlassSelector<Value: Hashable>: View {
+    let title: LocalizedStringKey
+    @Binding var selection: Value
+    let options: [GlassChoice<Value>]
+    @State private var expanded = false
+    @Environment(\.workspaceStyle) private var style
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Button {
+                setExpanded(!expanded)
+            } label: {
+                HStack(spacing: 12) {
+                    Text(title)
+                    Spacer(minLength: 4)
+                    options.first(where: { $0.id == selection })?.label
+                        .foregroundStyle(style.secondary).lineLimit(1)
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        .workspaceFont(.caption2, weight: .semibold).foregroundStyle(style.secondary)
+                        .accessibilityHidden(true)
+                }
+                .frame(minHeight: style.control)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(GlassPress())
+            .accessibilityLabel(title)
+            .accessibilityValue(options.first(where: { $0.id == selection })?.label ?? Text(""))
+            if expanded {
+                VStack(spacing: 0) {
+                    ForEach(options) { option in
+                        Button {
+                            selection = option.id
+                            setExpanded(false)
+                        } label: {
+                            HStack {
+                                option.label
+                                Spacer()
+                                if option.id == selection { Image(systemName: "checkmark").accessibilityHidden(true) }
+                            }
+                            .frame(minHeight: style.control)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(GlassPress())
+                        .accessibilityAddTraits(option.id == selection ? .isSelected : [])
+                    }
+                }
+                .padding(.horizontal, 12)
+                .background { GlassCardSurface(radius: style.controlRadius) }
+                .padding(.bottom, 8)
+                .transition(.opacity)
+            }
+        }
+        .workspaceFont(.subheadline)
+    }
+
+    private func setExpanded(_ value: Bool) {
+        withAnimation(reduceMotion ? nil : GlassTokens.motion) { expanded = value }
+    }
+}
+
+struct GlassSegmentedControl<Value: Hashable>: View {
+    let title: LocalizedStringKey
+    @Binding var selection: Value
+    let options: [GlassChoice<Value>]
+    @Environment(\.workspaceStyle) private var style
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 3) { buttons }
+            VStack(spacing: 3) { buttons }
+        }
+        .padding(4)
+        .background { GlassSurface(material: .clear, radius: style.cardRadius) }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(title)
+    }
+
+    @ViewBuilder private var buttons: some View {
+        ForEach(options) { option in
+            Button {
+                withAnimation(reduceMotion ? nil : GlassTokens.motion) { selection = option.id }
+            } label: {
+                option.label.workspaceFont(.subheadline, weight: .semibold)
+                    .padding(.horizontal, 9)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .frame(maxWidth: .infinity, minHeight: style.control)
+                    .foregroundStyle(option.id == selection ? style.background : style.text)
+                    .background {
+                        if option.id == selection {
+                            GlassContour(radius: style.controlRadius).fill(style.text)
+                        }
+                    }
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(GlassPress())
+            .accessibilityAddTraits(option.id == selection ? .isSelected : [])
+        }
+    }
+}
+
+struct GlassNavigationBar<Leading: View, Trailing: View>: View {
+    let title: Text
+    @Environment(\.workspaceStyle) private var style
+    @ViewBuilder var leading: Leading
+    @ViewBuilder var trailing: Trailing
+
+    var body: some View {
+        HStack(spacing: 8) {
+            leading.frame(minWidth: style.control, alignment: .leading)
+            title
+                .workspaceFont(.headline, weight: .semibold)
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+                .accessibilityAddTraits(.isHeader)
+            trailing.frame(minWidth: style.control, alignment: .trailing)
+        }
+        .padding(5)
+        .background { GlassSurface(material: .clear, radius: style.panelRadius) }
+    }
+}
+
+struct GlassSheet<Content: View>: View {
+    let title: Text
+    var dismissLabel: LocalizedStringKey = "Done"
+    @ViewBuilder var content: Content
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.workspaceStyle) private var style
+
+    var body: some View {
+        transparentPresentation(
+            ZStack {
+                GlassBackground()
+                GlassSurface(material: .frosted, radius: 0).ignoresSafeArea()
+                content
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        GlassNavigationBar(title: title) {
+                            GlassIconButton(symbol: "xmark", label: dismissLabel) { dismiss() }
+                        } trailing: {
+                            Color.clear.frame(width: style.control, height: 1).accessibilityHidden(true)
+                        }
+                        .padding(.horizontal, style.gutter)
+                        .padding(.top, 14)
+                        .padding(.bottom, 9)
+                    }
+            }
+            .foregroundStyle(style.text)
+            .tint(style.text)
+            .preferredColorScheme(style.dark ? .dark : .light)
+        )
+    }
+
+    @ViewBuilder private func transparentPresentation<Body: View>(_ body: Body) -> some View {
+        if #available(iOS 16.4, *) {
+            body.presentationBackground(.clear)
+        } else {
+            body
+        }
+    }
+}
+
+struct GlassSection<Content: View>: View {
+    let title: LocalizedStringKey
+    @ViewBuilder var content: Content
+    @Environment(\.workspaceStyle) private var style
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .tracking(0.65)
+                .workspaceFont(.caption, weight: .semibold)
+                .foregroundStyle(style.secondary)
+                .padding(.leading, 5)
+                .accessibilityAddTraits(.isHeader)
+            GlassCard { content }
+        }
+    }
+}
+
+struct GlassContextMenu<Content: View>: View {
+    let title: Text
+    @ViewBuilder var content: Content
+    @Environment(\.workspaceStyle) private var style
+
+    var body: some View {
+        GlassSheet(title: title, dismissLabel: "Cancel") {
+            ScrollView {
+                GlassPanel(material: .clear, radius: style.cardRadius) {
+                    VStack(alignment: .leading, spacing: 0) { content }
+                        .padding(.horizontal, 14)
+                }
+                .padding(.horizontal, style.gutter)
+                .padding(.vertical, 12)
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+}
+
+struct GlassActionRow: View {
+    let title: LocalizedStringKey
+    let symbol: String
+    var destructive = false
+    let action: () -> Void
+    @Environment(\.workspaceStyle) private var style
+
+    var body: some View {
+        Button(role: destructive ? .destructive : nil, action: action) {
+            HStack(spacing: 11) {
+                Image(systemName: symbol).frame(width: 21).accessibilityHidden(true)
+                Text(title)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").workspaceFont(.caption2, weight: .semibold).accessibilityHidden(true)
+            }
+            .workspaceFont(.subheadline, weight: .medium)
+            .foregroundStyle(destructive ? (style.dark ? Color(hex: 0xFFAAA5) : Color(hex: 0x942F27)) : style.text)
+            .frame(minHeight: style.control)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(GlassPress())
+    }
+}
