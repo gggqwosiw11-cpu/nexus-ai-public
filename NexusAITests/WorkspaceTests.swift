@@ -4,6 +4,32 @@ import UIKit
 
 final class WorkspaceTests: XCTestCase {
     @MainActor
+    func testCanStageAnImageWithoutVisionButCannotSendIt() async throws {
+        let path = freshDirectory()
+        defer { try? FileManager.default.removeItem(at: path) }
+        let repository = try WorkspaceRepository(directory: path, inMemory: true)
+        let model = try WorkspaceModel(
+            repository: repository, credentials: FixtureCredentials(), providers: [PausingProvider()]
+        )
+        let sample = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { _ in }
+        let photo = try ImagePreparation.prepare(sample, name: "Sample")
+        model.addImage(photo)
+        XCTAssertEqual(model.images.map(\.attachment), [photo.attachment])
+
+        await model.connect(.openAI)
+        model.selectModel(provider: .openAI, id: "fixture")
+        XCTAssertEqual(model.model?.vision, false)
+        model.draft = "Hello"
+        XCTAssertEqual(model.images.map(\.attachment), [photo.attachment])
+        XCTAssertFalse(model.canSend)
+        model.removeImage(photo.id)
+        XCTAssertTrue(model.canSend)
+        model.addImage(photo)
+        XCTAssertEqual(model.images.map(\.attachment), [photo.attachment])
+        XCTAssertFalse(model.canSend)
+    }
+
+    @MainActor
     func testSelectedImageFileIsBoundedAndUsesImagePreparation() async throws {
         let directory = freshDirectory()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

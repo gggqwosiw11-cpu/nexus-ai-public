@@ -107,7 +107,7 @@ struct GlassComposer: View {
                 Text("Attached images stay in Nexus AI.")
                     .workspaceFont(.caption2).foregroundStyle(style.secondary).padding(.horizontal, 12).padding(.top, 8)
             } else if !model.images.isEmpty && model.model?.vision != true {
-                Text("Remove the images or choose a model with vision.")
+                Text("Choose a model with Vision to send these images.")
                     .workspaceFont(.caption2).foregroundStyle(style.secondary).padding(.horizontal, 12).padding(.top, 8)
             } else if model.omitsHistoricalImages {
                 Text("Earlier images will be omitted for this model.")
@@ -187,7 +187,7 @@ struct GlassComposer: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Attach images")
-        .disabled(model.model?.vision != true || model.images.count >= ImagePreparation.maximumCount || loadingPhotos)
+        .disabled(model.images.count >= ImagePreparation.maximumCount || loadingPhotos)
     }
 
     @ViewBuilder private var sendControl: some View {

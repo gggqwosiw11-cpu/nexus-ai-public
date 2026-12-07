@@ -270,7 +270,6 @@ final class WorkspaceModel: ObservableObject {
     }
 
     func addImage(_ image: StagedImage) {
-        guard model?.vision == true else { report(ProviderError.incompatibleImages); return }
         guard images.count < ImagePreparation.maximumCount else { report(WorkspaceError.fileTooLarge); return }
         images.append(image)
     }
