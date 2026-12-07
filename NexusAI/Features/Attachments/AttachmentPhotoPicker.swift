@@ -129,12 +129,17 @@ struct AttachmentPhotoPicker: View {
 
     private var confirmButton: some View {
         Button(action: confirm) {
-            if work != nil { ProgressView().accessibilityLabel("Loading photos") }
-            else { Text(selection.isEmpty ? "Add Photos" : "Add Photos (\(selection.count))") }
+            Group {
+                if work != nil { ProgressView().tint(style.background).accessibilityLabel("Loading photos") }
+                else { Text(selection.isEmpty ? "Add Photos" : "Add Photos (\(selection.count))") }
+            }
+            .workspaceFont(.subheadline, weight: .semibold)
+            .padding(.horizontal, 16)
+            .frame(minHeight: 44)
+            .foregroundStyle(style.background)
+            .background(style.text, in: Capsule())
         }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.large)
-        .frame(minHeight: 44)
+        .buttonStyle(GlassPress())
         .disabled(selection.isEmpty || work != nil)
     }
 

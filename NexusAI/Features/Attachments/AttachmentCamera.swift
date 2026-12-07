@@ -78,8 +78,10 @@ struct AttachmentCamera: View {
                 }
                 .frame(minHeight: 44)
                 Spacer(minLength: 0)
-                Button("Use Photo") { finished(photo); dismiss() }
-                    .buttonStyle(.borderedProminent).controlSize(.large).frame(minHeight: 44)
+                GlassButton(title: "Use Photo", symbol: "checkmark", prominent: true) {
+                    finished(photo)
+                    dismiss()
+                }
             } else {
                 Button(action: camera.capture) {
                     ZStack {
