@@ -135,8 +135,10 @@ struct AttachmentOverlayView: View {
                                 if let order {
                                     Text("\(order + 1)").font(.caption.bold()).foregroundStyle(.white)
                                         .padding(6).background(.black.opacity(0.82), in: Circle()).padding(5)
+                                        .accessibilityHidden(true)
                                 }
                             }
+                            .contentShape(shape)
                     }
                     .buttonStyle(GlassPress())
                     .accessibilityLabel("Recent photo \(index + 1)")
