@@ -16,6 +16,7 @@ struct AttachmentOverlayView: View {
     @State private var selection: [String] = []
     @State private var work: Task<Void, Never>?
     @State private var error: String?
+    @State private var requestingAccess = false
 
     var body: some View {
         GeometryReader { geometry in
@@ -35,6 +36,9 @@ struct AttachmentOverlayView: View {
                     .padding(.horizontal, padding)
                     .padding(.bottom, 20)
                 }
+                .background {
+                    Color.clear.contentShape(GlassContour(radius: 34)).onTapGesture {}
+                }
                 .frame(width: width)
                 .frame(maxHeight: geometry.size.height, alignment: .bottom)
                 .padding(.bottom, 4)
@@ -46,11 +50,7 @@ struct AttachmentOverlayView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .transition(reduceMotion ? .identity : .offset(y: 24).combined(with: .opacity))
-        .task {
-            if library.status == .notDetermined { _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite) }
-            guard !Task.isCancelled else { return }
-            library.reload()
-        }
+        .task { library.reload() }
         .onChange(of: scenePhase) { if $0 == .active { library.reload() } }
         .onDisappear { work?.cancel() }
     }
@@ -93,7 +93,19 @@ struct AttachmentOverlayView: View {
 
     @ViewBuilder private func recentPhotos(_ side: CGFloat) -> some View {
         if library.status == .notDetermined {
-            ProgressView().accessibilityLabel("Loading recent photos").frame(minHeight: 44)
+            if requestingAccess {
+                ProgressView().accessibilityLabel("Requesting photo access").frame(minHeight: 44)
+            } else {
+                Button("Allow photos") {
+                    requestingAccess = true
+                    Task {
+                        _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+                        library.reload()
+                        requestingAccess = false
+                    }
+                }
+                .frame(minHeight: 44)
+            }
         } else if !library.hasAccess {
             VStack(spacing: 4) {
                 Text("Allow photo access to see your recent photos.").workspaceFont(.footnote)

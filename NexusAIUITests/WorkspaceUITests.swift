@@ -17,7 +17,11 @@ final class WorkspaceUITests: XCTestCase {
         XCTAssertTrue(app.buttons["attachmentFiles"].exists)
         XCTAssertFalse(attach.isHittable)
         let recent = (1...4).map { app.buttons["Recent photo \($0)"] }
-        XCTAssertTrue(recent[3].waitForExistence(timeout: 8))
+        guard recent[3].waitForExistence(timeout: 12) else {
+            XCTFail("Expected four Photos assets after granting library access.")
+            capture("19-frosted-attachment-panel", in: app)
+            return
+        }
         XCTAssertFalse(app.buttons["Recent photo 5"].exists)
         for index in 1..<recent.count {
             XCTAssertEqual(recent[index].frame.minY, recent[0].frame.minY, accuracy: 1)
@@ -90,10 +94,14 @@ final class WorkspaceUITests: XCTestCase {
     }
 
     private func allowPhotosIfPrompted(in app: XCUIApplication) {
-        let allow = app.buttons["Allow Full Access"].firstMatch
-        if allow.waitForExistence(timeout: 2) { allow.tap(); return }
+        let request = app.buttons["Allow photos"]
+        guard request.waitForExistence(timeout: 3) else { return }
+        request.tap()
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        _ = springboard.alerts.firstMatch.waitForExistence(timeout: 10)
         for title in ["Allow Full Access", "Allow Access to All Photos", "Allow"] {
+            let appButton = app.buttons[title].firstMatch
+            if appButton.exists { appButton.tap(); return }
             let button = springboard.buttons[title].firstMatch
             if button.exists { button.tap(); return }
         }
