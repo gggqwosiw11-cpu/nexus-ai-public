@@ -3,6 +3,16 @@ import UIKit
 @testable import NexusAI
 
 final class WorkspaceTests: XCTestCase {
+    func testCameraZoomPresetsUseWideLensScaleAndClampHardwareFactors() {
+        let ultraWide = CameraZoomRange(minimum: 1, maximum: 5, wideFactor: 2)
+        XCTAssertEqual(ultraWide.presets, [0.5, 1, 2])
+        XCTAssertEqual(ultraWide.clamp(0.7), 1)
+        XCTAssertEqual(ultraWide.clamp(9), 5)
+        XCTAssertEqual(ultraWide.clamp(4), 4)
+        XCTAssertEqual(CameraZoomRange(minimum: 1, maximum: 3, wideFactor: 1).presets, [1, 2, 3])
+        XCTAssertEqual(CameraZoomRange(minimum: 1, maximum: 1.8, wideFactor: 1).presets, [1])
+    }
+
     @MainActor
     func testCanStageAnImageWithoutVisionButCannotSendIt() async throws {
         let path = freshDirectory()

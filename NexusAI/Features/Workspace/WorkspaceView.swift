@@ -9,6 +9,8 @@ struct WorkspaceView: View {
     @State private var showDrawer = false
     @State private var sheet: WorkspaceSheet?
     @State private var showComposerScale = false
+    @State private var attachmentPanelDraft: UUID?
+    @State private var attachmentSource: AttachmentSource?
     @FocusState private var composerFocused: Bool
     @AccessibilityFocusState private var voiceOverFocus: WorkspaceFocus?
 
@@ -34,8 +36,8 @@ struct WorkspaceView: View {
     var body: some View {
         ZStack(alignment: .leading) {
             chatLayout
-                .accessibilityHidden(showDrawer)
-                .allowsHitTesting(!showDrawer)
+                .accessibilityHidden(showDrawer || attachmentPanelDraft != nil)
+                .allowsHitTesting(!showDrawer && attachmentPanelDraft == nil)
             if !showDrawer {
                 Color.clear
                     .frame(width: 14)
@@ -58,7 +60,24 @@ struct WorkspaceView: View {
                 .accessibilityIdentifier("fullScreenWorkspace")
                 .onAppear { voiceOverFocus = .drawer }
             }
+            if let draft = attachmentPanelDraft {
+                AttachmentOverlayView(
+                    limit: ImagePreparation.maximumCount - model.images.count,
+                    close: { attachmentPanelDraft = nil },
+                    open: { source in
+                        attachmentPanelDraft = nil
+                        if model.draftSessionID == draft { attachmentSource = source }
+                    },
+                    finished: { images in
+                        guard model.draftSessionID == draft else { return }
+                        for image in images { model.addImage(image) }
+                        attachmentPanelDraft = nil
+                    }
+                )
+                .zIndex(1)
+            }
         }
+        .animation(reduceMotion ? nil : GlassTokens.motion, value: attachmentPanelDraft != nil)
         .background { GlassBackground() }
         .foregroundStyle(style.text)
         .tint(style.text)
@@ -75,7 +94,10 @@ struct WorkspaceView: View {
         .preferredColorScheme(colorScheme)
         .workspaceErrors(model, enabled: sheet == nil && model.displayedHandoff == nil)
         .onChange(of: composerFocused) { if !$0 { showComposerScale = false } }
-        .onChange(of: model.draftSessionID) { _ in composerFocused = false }
+        .onChange(of: model.draftSessionID) { _ in
+            composerFocused = false
+            attachmentPanelDraft = nil
+        }
         .onChange(of: model.displayedHandoff?.id) { if $0 != nil { composerFocused = false } }
         .task {
             if model.openAIBilling == .chatGPTPlan { await model.refreshChatGPTModels() }
@@ -107,13 +129,17 @@ struct WorkspaceView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
 
-            GlassComposer(model: model, focused: $composerFocused) {
+            GlassComposer(model: model, focused: $composerFocused, attachmentSource: $attachmentSource, openAttachments: {
+                composerFocused = false
+                attachmentPanelDraft = model.draftSessionID
+            }) {
                 composerFocused = false
                 sheet = .models
             }
             .padding(.horizontal, style.gutter)
             .padding(.top, style.metric(5))
             .padding(.bottom, composerFocused ? 0 : style.metric(4))
+            .opacity(attachmentPanelDraft == nil ? 1 : 0)
         }
     }
 

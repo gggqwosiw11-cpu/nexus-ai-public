@@ -7,28 +7,44 @@ final class WorkspaceUITests: XCTestCase {
         app.launch()
         let attach = app.buttons["Attach images"]
         XCTAssertTrue(attach.waitForExistence(timeout: 8))
+        let header = app.buttons["openWorkspace"]
+        let originalHeader = header.frame
         attach.tap()
-        let photos = app.buttons["Photos"].firstMatch
+        allowPhotosIfPrompted(in: app)
+        let photos = app.buttons["attachmentGallery"]
         XCTAssertTrue(photos.waitForExistence(timeout: 4))
-        XCTAssertTrue(app.buttons["Camera"].firstMatch.exists)
-        XCTAssertTrue(app.buttons["Files"].firstMatch.exists)
-        capture("15-attachment-menu", in: app)
+        XCTAssertTrue(app.buttons["attachmentCamera"].exists)
+        XCTAssertTrue(app.buttons["attachmentFiles"].exists)
+        XCTAssertFalse(attach.isHittable)
+        let recent = (1...4).map { app.buttons["Recent photo \($0)"] }
+        XCTAssertTrue(recent[3].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["Recent photo 5"].exists)
+        for index in 1..<recent.count {
+            XCTAssertEqual(recent[index].frame.minY, recent[0].frame.minY, accuracy: 1)
+            XCTAssertGreaterThan(recent[index].frame.minX, recent[index - 1].frame.maxX)
+        }
+        capture("19-frosted-attachment-panel", in: app)
+        recent[2].tap()
+        recent[0].tap()
+        XCTAssertEqual(recent[2].value as? String, "Selection 1")
+        XCTAssertEqual(recent[0].value as? String, "Selection 2")
+        app.buttons["confirmRecentPhotos"].tap()
+        let staged = app.buttons.matching(identifier: "Preview image")
+        XCTAssertTrue(staged.firstMatch.waitForExistence(timeout: 8))
+        XCTAssertEqual(staged.count, 2)
+        XCTAssertEqual(header.frame, originalHeader)
+        app.buttons["Remove image"].firstMatch.tap()
+        app.buttons["Remove image"].firstMatch.tap()
+        attach.tap()
         photos.tap()
         let close = app.buttons["Close photos"]
         XCTAssertTrue(close.waitForExistence(timeout: 10))
-        let allow = app.buttons["Allow Full Access"].firstMatch
-        if allow.waitForExistence(timeout: 2) { allow.tap() }
-        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        for title in ["Allow Full Access", "Allow Access to All Photos", "Allow"] {
-            let button = springboard.buttons[title].firstMatch
-            if button.exists { button.tap(); break }
-        }
-        XCTAssertTrue(app.staticTexts["Recent Photos"].exists)
+        XCTAssertTrue(app.staticTexts["All Photos"].exists)
         let first = app.buttons["Photo 1"]
         let second = app.buttons["Photo 2"]
         let available = second.waitForExistence(timeout: 8)
         if available {
-            app.buttons["All Photos"].tap()
+            app.buttons["Recent Photos"].tap()
             second.tap()
             first.tap()
             XCTAssertEqual(second.value as? String, "Selection 1")
@@ -60,7 +76,8 @@ final class WorkspaceUITests: XCTestCase {
         app.launchArguments += ["--ui-testing", "--ui-testing-chat", "-AppleLanguages", "(en)"]
         app.launch()
         app.buttons["Attach images"].tap()
-        app.buttons["Camera"].tap()
+        allowPhotosIfPrompted(in: app)
+        app.buttons["attachmentCamera"].tap()
         let status = app.staticTexts["cameraStatus"]
         let alert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
         if alert.waitForExistence(timeout: 3), alert.buttons["OK"].exists { alert.buttons["OK"].tap() }
@@ -70,6 +87,16 @@ final class WorkspaceUITests: XCTestCase {
         app.buttons["Close camera"].tap()
         XCTAssertTrue(app.buttons["Attach images"].exists)
         #endif
+    }
+
+    private func allowPhotosIfPrompted(in app: XCUIApplication) {
+        let allow = app.buttons["Allow Full Access"].firstMatch
+        if allow.waitForExistence(timeout: 2) { allow.tap(); return }
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        for title in ["Allow Full Access", "Allow Access to All Photos", "Allow"] {
+            let button = springboard.buttons[title].firstMatch
+            if button.exists { button.tap(); return }
+        }
     }
 
     func testLargestTextKeepsComposerControlsReachable() {

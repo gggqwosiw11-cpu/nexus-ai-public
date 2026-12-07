@@ -18,6 +18,12 @@ struct AttachmentPhotoPicker: View {
     @State private var work: Task<Void, Never>?
     @State private var error: String?
 
+    init(limit: Int, allPhotos: Bool = false, finished: @escaping ([StagedImage]) -> Void) {
+        self.limit = limit
+        self.finished = finished
+        _allPhotos = State(initialValue: allPhotos)
+    }
+
     var body: some View {
         VStack(spacing: 12) {
             HStack {
@@ -180,18 +186,7 @@ struct AttachmentPhotoPicker: View {
         work = Task {
             defer { work = nil }
             do {
-                let assets = PHAsset.fetchAssets(withLocalIdentifiers: selected, options: nil)
-                let byID = Dictionary(uniqueKeysWithValues: (0..<assets.count).map {
-                    let asset = assets.object(at: $0)
-                    return (asset.localIdentifier, asset)
-                })
-                var prepared: [StagedImage] = []
-                for id in selected {
-                    guard let asset = byID[id] else { throw WorkspaceError.invalidImage }
-                    let photo = try await library.load(asset)
-                    try Task.checkCancellation()
-                    prepared.append(try ImagePreparation.prepare(photo, name: "Photo"))
-                }
+                let prepared = try await library.prepare(selected)
                 finished(prepared)
                 dismiss()
             } catch is CancellationError {
@@ -200,12 +195,18 @@ struct AttachmentPhotoPicker: View {
     }
 }
 
-private final class AttachmentPhotoLibrary: NSObject, ObservableObject, PHPhotoLibraryChangeObserver {
+final class AttachmentPhotoLibrary: NSObject, ObservableObject, PHPhotoLibraryChangeObserver {
     let manager = PHCachingImageManager()
     @Published private(set) var status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
     @Published private(set) var assets: PHFetchResult<PHAsset>?
     @Published private(set) var revision = 0
     private var observing = false
+    private let fetchLimit: Int
+
+    init(fetchLimit: Int = 0) {
+        self.fetchLimit = fetchLimit
+        super.init()
+    }
 
     var hasAccess: Bool { status == .authorized || status == .limited }
 
@@ -217,6 +218,7 @@ private final class AttachmentPhotoLibrary: NSObject, ObservableObject, PHPhotoL
                 observing = true
             }
             let options = PHFetchOptions()
+            options.fetchLimit = fetchLimit
             options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
             assets = PHAsset.fetchAssets(with: .image, options: options)
         } else {
@@ -247,12 +249,30 @@ private final class AttachmentPhotoLibrary: NSObject, ObservableObject, PHPhotoL
             }
         }
     }
+
+    func prepare(_ identifiers: [String]) async throws -> [StagedImage] {
+        let assets = PHAsset.fetchAssets(withLocalIdentifiers: identifiers, options: nil)
+        let byID = Dictionary(uniqueKeysWithValues: (0..<assets.count).map {
+            let asset = assets.object(at: $0)
+            return (asset.localIdentifier, asset)
+        })
+        var prepared: [StagedImage] = []
+        for id in identifiers {
+            try Task.checkCancellation()
+            guard let asset = byID[id] else { throw WorkspaceError.invalidImage }
+            let photo = try await load(asset)
+            try Task.checkCancellation()
+            prepared.append(try ImagePreparation.prepare(photo, name: "Photo"))
+        }
+        return prepared
+    }
 }
 
-private struct AttachmentThumbnail: View {
+struct AttachmentThumbnail: View {
     let asset: PHAsset
     let manager: PHCachingImageManager
     let side: CGFloat
+    var height: CGFloat? = nil
     @Environment(\.displayScale) private var displayScale
     @State private var image: UIImage?
     @State private var request: PHImageRequestID?
@@ -262,15 +282,15 @@ private struct AttachmentThumbnail: View {
             .overlay {
                 if let image { Image(uiImage: image).resizable().scaledToFill() }
             }
-            .frame(width: side, height: side)
+            .frame(width: side, height: height ?? side)
             .clipped()
             .onAppear {
                 guard image == nil else { return }
-                let side = side * displayScale
+                let size = CGSize(width: side * displayScale, height: (height ?? side) * displayScale)
                 let options = PHImageRequestOptions()
                 options.deliveryMode = .opportunistic
                 options.resizeMode = .fast
-                request = manager.requestImage(for: asset, targetSize: CGSize(width: side, height: side),
+                request = manager.requestImage(for: asset, targetSize: size,
                                                contentMode: .aspectFill, options: options) { image, _ in
                     if let image { DispatchQueue.main.async { self.image = image } }
                 }

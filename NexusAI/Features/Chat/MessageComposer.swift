@@ -2,9 +2,13 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
+enum AttachmentSource: Equatable { case photos, camera, files }
+
 struct GlassComposer: View {
     @ObservedObject var model: WorkspaceModel
     var focused: FocusState<Bool>.Binding
+    @Binding var attachmentSource: AttachmentSource?
+    let openAttachments: () -> Void
     let chooseModel: () -> Void
     @Environment(\.workspaceStyle) private var style
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -34,8 +38,13 @@ struct GlassComposer: View {
                 .animation(reduceMotion ? nil : GlassTokens.motion, value: focused.wrappedValue)
         }
         .animation(reduceMotion ? nil : GlassTokens.motion, value: model.images.count)
+        .onChange(of: attachmentSource) { source in
+            guard let source else { return }
+            startAttachment(source)
+            attachmentSource = nil
+        }
         .fullScreenCover(isPresented: $showPhotos) {
-            AttachmentPhotoPicker(limit: ImagePreparation.maximumCount - model.images.count) { images in
+            AttachmentPhotoPicker(limit: ImagePreparation.maximumCount - model.images.count, allPhotos: true) { images in
                 attach(images)
             }
         }
@@ -149,21 +158,8 @@ struct GlassComposer: View {
     }
 
     private var attachmentPicker: some View {
-        Menu {
-            Button { startAttachment(.camera) } label: { Label("Camera", systemImage: "camera") }
-            Button { startAttachment(.photos) } label: { Label("Photos", systemImage: "photo.on.rectangle") }
-            Button { startAttachment(.files) } label: { Label("Files", systemImage: "folder") }
-        } label: {
-            Image(systemName: "plus")
-                .font(.system(size: style.metric(16), weight: .semibold))
-                .frame(width: style.control, height: style.control)
-                .foregroundStyle(style.text)
-                .background { GlassCardSurface(radius: style.control / 2) }
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Attach images")
-        .disabled(model.images.count >= ImagePreparation.maximumCount || loadingPhotos)
+        GlassIconButton(symbol: "plus", label: "Attach images", action: openAttachments)
+            .disabled(model.images.count >= ImagePreparation.maximumCount || loadingPhotos)
     }
 
     @ViewBuilder private var sendControl: some View {
@@ -186,8 +182,6 @@ struct GlassComposer: View {
         }
         .disabled(!generating && (!model.canSend || loadingPhotos))
     }
-
-    private enum AttachmentSource { case photos, camera, files }
 
     private func startAttachment(_ source: AttachmentSource) {
         focused.wrappedValue = false

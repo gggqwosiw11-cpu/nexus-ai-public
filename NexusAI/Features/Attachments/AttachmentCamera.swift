@@ -21,7 +21,8 @@ struct AttachmentCamera: View {
                     .accessibilityLabel("Captured photo")
                     .accessibilityIdentifier("cameraPhotoReview")
             } else {
-                CameraPreview(session: camera.session).ignoresSafeArea().accessibilityHidden(true)
+                CameraPreview(session: camera.session, pinch: camera.pinchZoom)
+                    .ignoresSafeArea().accessibilityHidden(true)
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -38,11 +39,14 @@ struct AttachmentCamera: View {
                     .workspaceFont(.footnote).padding(10)
                     .background(.black.opacity(0.82), in: RoundedRectangle(cornerRadius: 12))
                 }
+                if camera.photo == nil, camera.ready {
+                    zoomControls
+                }
                 controls
             }
             .padding(.horizontal, 22)
             .padding(.vertical, 12)
-            .background(.ultraThinMaterial)
+            .background { GlassSurface(material: .frosted, radius: 22) }
         }
         .foregroundStyle(.white)
         .preferredColorScheme(.dark)
@@ -65,6 +69,29 @@ struct AttachmentCamera: View {
             visible = false
             camera.stop()
         }
+    }
+
+    private var zoomControls: some View {
+        HStack(spacing: 4) {
+            ForEach(camera.zoomPresets, id: \.self) { preset in
+                let selected = abs(camera.zoom - preset) < 0.05
+                Button { camera.setZoom(preset) } label: {
+                    Text("\(Double(preset).formatted(.number.precision(.fractionLength(0...1))))×")
+                        .font(.subheadline.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(selected ? .black : .white)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .background(selected ? Color.white : .clear, in: Capsule())
+                }
+                .buttonStyle(GlassPress())
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(4)
+        .background { GlassSurface(material: .frosted, radius: 26) }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Camera zoom")
+        .accessibilityValue(Text("\(Double(camera.zoom).formatted(.number.precision(.fractionLength(0...1))))×"))
+        .disabled(camera.capturing)
     }
 
     private var controls: some View {
@@ -146,6 +173,8 @@ private final class AttachmentCameraSession: NSObject, ObservableObject, AVCaptu
     @Published private(set) var canSwitch = false
     @Published private(set) var hasFlash = false
     @Published private(set) var canRetry = false
+    @Published private(set) var zoomPresets: [CGFloat] = []
+    @Published private(set) var zoom: CGFloat = 1
     @Published var flash = false
     @Published var photo: StagedImage?
 
@@ -212,6 +241,37 @@ private final class AttachmentCameraSession: NSObject, ObservableObject, AVCaptu
         }
     }
 
+    func setZoom(_ displayed: CGFloat) {
+        changeZoom(ramped: true) { _, range in displayed * range.wideFactor }
+    }
+
+    func pinchZoom(_ scale: CGFloat) {
+        guard scale.isFinite, scale > 0 else { return }
+        changeZoom(ramped: false) { device, _ in device.videoZoomFactor * scale }
+    }
+
+    private func changeZoom(ramped: Bool, target: @escaping (AVCaptureDevice, CameraZoomRange) -> CGFloat) {
+        guard ready, !capturing else { return }
+        queue.async {
+            guard let device = self.input?.device, self.session.isRunning else { return }
+            do {
+                try device.lockForConfiguration()
+                defer { device.unlockForConfiguration() }
+                if device.isRampingVideoZoom { device.cancelVideoZoomRamp() }
+                let range = self.zoomRange(device)
+                let factor = range.clamp(target(device, range))
+                if ramped { device.ramp(toVideoZoomFactor: factor, withRate: 6) }
+                else { device.videoZoomFactor = factor }
+                DispatchQueue.main.async {
+                    self.zoom = factor / range.wideFactor
+                    self.zoomPresets = range.presets
+                }
+            } catch {
+                self.fail("Couldn’t change the camera zoom.")
+            }
+        }
+    }
+
     func capture() {
         guard ready, !capturing else { return }
         capturing = true
@@ -261,7 +321,23 @@ private final class AttachmentCameraSession: NSObject, ObservableObject, AVCaptu
     }
 
     private func device(at position: AVCaptureDevice.Position) -> AVCaptureDevice? {
-        AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position)
+        let types: [AVCaptureDevice.DeviceType] = position == .back
+            ? [.builtInTripleCamera, .builtInDualWideCamera, .builtInDualCamera, .builtInWideAngleCamera]
+            : [.builtInWideAngleCamera]
+        return types.lazy.compactMap { AVCaptureDevice.default($0, for: .video, position: position) }.first
+    }
+
+    private func zoomRange(_ device: AVCaptureDevice) -> CameraZoomRange {
+        let wideIndex = device.constituentDevices.firstIndex { $0.deviceType == .builtInWideAngleCamera }
+        let factors = device.virtualDeviceSwitchOverVideoZoomFactors
+        let wideFactor = wideIndex.flatMap { index in
+            index > 0 && index <= factors.count ? CGFloat(factors[index - 1].doubleValue) : nil
+        } ?? 1
+        return CameraZoomRange(
+            minimum: max(1, device.minAvailableVideoZoomFactor),
+            maximum: min(device.maxAvailableVideoZoomFactor, device.activeFormat.videoMaxZoomFactor),
+            wideFactor: wideFactor
+        )
     }
 
     private func configure(_ device: AVCaptureDevice) -> Bool {
@@ -284,6 +360,11 @@ private final class AttachmentCameraSession: NSObject, ObservableObject, AVCaptu
             session.addOutput(output)
         }
         input = replacement
+        if (try? device.lockForConfiguration()) != nil {
+            let range = zoomRange(device)
+            device.videoZoomFactor = range.clamp(range.wideFactor)
+            device.unlockForConfiguration()
+        }
         return true
     }
 
@@ -291,10 +372,14 @@ private final class AttachmentCameraSession: NSObject, ObservableObject, AVCaptu
         let running = session.isRunning
         let switchable = device(at: .front) != nil && device(at: .back) != nil
         let flashAvailable = input?.device.hasFlash == true && output.supportedFlashModes.contains(.on)
+        let range = input.map { zoomRange($0.device) }
+        let factor = input?.device.videoZoomFactor ?? 1
         DispatchQueue.main.async {
             self.ready = running
             self.canSwitch = switchable
             self.hasFlash = flashAvailable
+            self.zoomPresets = range?.presets ?? []
+            self.zoom = factor / (range?.wideFactor ?? 1)
             self.canRetry = !running
             self.message = running ? nil : "Couldn’t start the camera."
         }
@@ -311,21 +396,46 @@ private final class AttachmentCameraSession: NSObject, ObservableObject, AVCaptu
     }
 }
 
+struct CameraZoomRange {
+    let minimum: CGFloat
+    let maximum: CGFloat
+    let wideFactor: CGFloat
+
+    var presets: [CGFloat] {
+        [0.5, 1, 2, 3].filter { preset in
+            let factor = preset * wideFactor
+            return factor >= minimum - 0.001 && factor <= maximum + 0.001
+        }
+    }
+
+    func clamp(_ factor: CGFloat) -> CGFloat { min(maximum, max(minimum, factor)) }
+}
+
 private struct CameraPreview: UIViewRepresentable {
     let session: AVCaptureSession
+    let pinch: (CGFloat) -> Void
 
     func makeUIView(context: Context) -> PreviewView {
         let view = PreviewView()
         view.preview.session = session
         view.preview.videoGravity = .resizeAspectFill
+        view.pinch = pinch
+        view.addGestureRecognizer(UIPinchGestureRecognizer(target: view, action: #selector(PreviewView.zoom(_:))))
         return view
     }
 
-    func updateUIView(_ uiView: PreviewView, context: Context) {}
+    func updateUIView(_ uiView: PreviewView, context: Context) { uiView.pinch = pinch }
 
     final class PreviewView: UIView {
+        var pinch: ((CGFloat) -> Void)?
         override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
         var preview: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
+
+        @objc func zoom(_ gesture: UIPinchGestureRecognizer) {
+            guard gesture.state == .changed else { return }
+            pinch?(gesture.scale)
+            gesture.scale = 1
+        }
 
         override func layoutSubviews() {
             super.layoutSubviews()
