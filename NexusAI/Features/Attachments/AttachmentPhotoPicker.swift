@@ -280,7 +280,13 @@ struct AttachmentThumbnail: View {
     var body: some View {
         Color.secondary.opacity(0.14)
             .overlay {
-                if let image { Image(uiImage: image).resizable().scaledToFill() }
+                if let image {
+                    Image(uiImage: image).resizable().scaledToFill()
+                        .frame(width: side, height: height ?? side)
+                        .clipped()
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
             }
             .frame(width: side, height: height ?? side)
             .clipped()
