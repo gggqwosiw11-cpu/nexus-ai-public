@@ -1,7 +1,7 @@
 import XCTest
 
 final class WorkspaceUITests: XCTestCase {
-    func testAttachmentMenuAndSystemPhotoPicker() {
+    func testAttachmentMenuAndCustomPhotoPicker() throws {
         let app = XCUIApplication()
         app.launchArguments += ["--ui-testing", "--ui-testing-chat", "-AppleLanguages", "(en)"]
         app.launch()
@@ -14,11 +14,62 @@ final class WorkspaceUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Files"].firstMatch.exists)
         capture("15-attachment-menu", in: app)
         photos.tap()
-        let cancel = app.buttons["Cancel"].firstMatch
-        XCTAssertTrue(cancel.waitForExistence(timeout: 6))
-        capture("16-system-photo-picker", in: app)
-        cancel.tap()
+        let close = app.buttons["Close photos"]
+        XCTAssertTrue(close.waitForExistence(timeout: 10))
+        let allow = app.buttons["Allow Full Access"].firstMatch
+        if allow.waitForExistence(timeout: 2) { allow.tap() }
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        for title in ["Allow Full Access", "Allow Access to All Photos", "Allow"] {
+            let button = springboard.buttons[title].firstMatch
+            if button.exists { button.tap(); break }
+        }
+        XCTAssertTrue(app.staticTexts["Recent Photos"].exists)
+        let first = app.buttons["Photo 1"]
+        let second = app.buttons["Photo 2"]
+        let available = second.waitForExistence(timeout: 8)
+        if available {
+            app.buttons["All Photos"].tap()
+            second.tap()
+            first.tap()
+            XCTAssertEqual(second.value as? String, "Selection 1")
+            XCTAssertEqual(first.value as? String, "Selection 2")
+            capture("16-nexus-photo-picker", in: app)
+        }
+        close.tap()
         XCTAssertTrue(attach.waitForExistence(timeout: 4))
+        XCTAssertFalse(app.buttons["Preview image"].exists)
+        try XCTSkipUnless(available, "This simulator needs two seeded Photos assets and library access.")
+
+        attach.tap()
+        photos.tap()
+        XCTAssertTrue(second.waitForExistence(timeout: 6))
+        second.tap()
+        first.tap()
+        app.buttons["Add Photos (2)"].tap()
+        let preview = app.buttons.matching(identifier: "Preview image")
+        XCTAssertTrue(preview.firstMatch.waitForExistence(timeout: 8))
+        XCTAssertEqual(preview.count, 2)
+        capture("17-nexus-photo-attachments", in: app)
+        app.buttons["Remove image"].firstMatch.tap()
+        XCTAssertEqual(preview.count, 1)
+    }
+
+    func testCameraShowsUnavailableStateOnSimulator() {
+        #if targetEnvironment(simulator)
+        let app = XCUIApplication()
+        app.launchArguments += ["--ui-testing", "--ui-testing-chat", "-AppleLanguages", "(en)"]
+        app.launch()
+        app.buttons["Attach images"].tap()
+        app.buttons["Camera"].tap()
+        let status = app.staticTexts["cameraStatus"]
+        let alert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+        if alert.waitForExistence(timeout: 3), alert.buttons["OK"].exists { alert.buttons["OK"].tap() }
+        XCTAssertTrue(status.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Take photo"].isEnabled)
+        capture("18-nexus-camera-unavailable", in: app)
+        app.buttons["Close camera"].tap()
+        XCTAssertTrue(app.buttons["Attach images"].exists)
+        #endif
     }
 
     func testLargestTextKeepsComposerControlsReachable() {

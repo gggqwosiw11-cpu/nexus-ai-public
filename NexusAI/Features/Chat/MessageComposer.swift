@@ -1,5 +1,3 @@
-import AVFoundation
-import PhotosUI
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -11,7 +9,6 @@ struct GlassComposer: View {
     @Environment(\.workspaceStyle) private var style
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var textSize
-    @State private var photos: [PhotosPickerItem] = []
     @State private var showPhotos = false
     @State private var showCamera = false
     @State private var loadingPhotos = false
@@ -37,38 +34,18 @@ struct GlassComposer: View {
                 .animation(reduceMotion ? nil : GlassTokens.motion, value: focused.wrappedValue)
         }
         .animation(reduceMotion ? nil : GlassTokens.motion, value: model.images.count)
-        .photosPicker(
-            isPresented: $showPhotos, selection: $photos,
-            maxSelectionCount: max(1, ImagePreparation.maximumCount - model.images.count),
-            selectionBehavior: .ordered, matching: .images
-        )
-        .onChange(of: photos) { selection in
-            guard !selection.isEmpty else { return }
-            let target = attachmentDraft
-            loadingPhotos = true
-            Task {
-                defer { loadingPhotos = false; photos = [] }
-                for item in selection {
-                    do {
-                        guard let data = try await item.loadTransferable(type: Data.self) else { throw WorkspaceError.invalidImage }
-                        guard model.draftSessionID == target else { return }
-                        model.addImage(try ImagePreparation.prepare(data, name: "Photo"))
-                    } catch { if model.draftSessionID == target { model.report(error) } }
-                }
+        .fullScreenCover(isPresented: $showPhotos) {
+            AttachmentPhotoPicker(limit: ImagePreparation.maximumCount - model.images.count) { images in
+                attach(images)
             }
         }
         .fileImporter(isPresented: $showFiles, allowedContentTypes: [.image], allowsMultipleSelection: false) { result in
             importImageFile(result)
         }
         .fullScreenCover(isPresented: $showCamera) {
-            CameraPicker { image in
-                showCamera = false
-                if let image, model.draftSessionID == attachmentDraft {
-                    do { model.addImage(try ImagePreparation.prepare(image, name: "Camera photo")) }
-                    catch { model.report(error) }
-                }
+            AttachmentCamera {
+                attach([$0])
             }
-            .ignoresSafeArea()
         }
         .sheet(item: $selectedImage) { image in
             GlassSheet(title: Text(image.attachment.name)) {
@@ -174,7 +151,6 @@ struct GlassComposer: View {
     private var attachmentPicker: some View {
         Menu {
             Button { startAttachment(.camera) } label: { Label("Camera", systemImage: "camera") }
-                .disabled(!UIImagePickerController.isSourceTypeAvailable(.camera))
             Button { startAttachment(.photos) } label: { Label("Photos", systemImage: "photo.on.rectangle") }
             Button { startAttachment(.files) } label: { Label("Files", systemImage: "folder") }
         } label: {
@@ -218,9 +194,14 @@ struct GlassComposer: View {
         attachmentDraft = model.draftSessionID
         switch source {
         case .photos: showPhotos = true
-        case .camera: openCamera()
+        case .camera: showCamera = true
         case .files: showFiles = true
         }
+    }
+
+    private func attach(_ images: [StagedImage]) {
+        guard model.draftSessionID == attachmentDraft else { return }
+        for image in images { model.addImage(image) }
     }
 
     private func importImageFile(_ result: Result<[URL], Error>) {
@@ -265,46 +246,5 @@ struct GlassComposer: View {
             .padding([.top, .horizontal], 10)
         }
         .scrollIndicators(.hidden)
-    }
-
-    private func openCamera() {
-        let target = attachmentDraft
-        Task {
-            let allowed: Bool
-            switch AVCaptureDevice.authorizationStatus(for: .video) {
-            case .authorized: allowed = true
-            case .notDetermined: allowed = await AVCaptureDevice.requestAccess(for: .video)
-            default: allowed = false
-            }
-            guard target == model.draftSessionID, model.model?.vision == true else { return }
-            if allowed { showCamera = true }
-            else { model.errorMessage = "Allow camera access in iOS Settings to take a photo." }
-        }
-    }
-}
-
-private struct CameraPicker: UIViewControllerRepresentable {
-    let finished: (UIImage?) -> Void
-
-    func makeCoordinator() -> Coordinator { Coordinator(finished: finished) }
-    func makeUIViewController(context: Context) -> UIImagePickerController {
-        let picker = UIImagePickerController()
-        picker.sourceType = .camera
-        picker.cameraCaptureMode = .photo
-        picker.mediaTypes = [UTType.image.identifier]
-        picker.delegate = context.coordinator
-        return picker
-    }
-    func updateUIViewController(_ controller: UIImagePickerController, context: Context) {}
-
-    final class Coordinator: NSObject, UINavigationControllerDelegate, UIImagePickerControllerDelegate {
-        private let finished: (UIImage?) -> Void
-        init(finished: @escaping (UIImage?) -> Void) { self.finished = finished }
-
-        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { finished(nil) }
-        func imagePickerController(
-            _ picker: UIImagePickerController,
-            didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]
-        ) { finished(info[.originalImage] as? UIImage) }
     }
 }
