@@ -224,8 +224,10 @@ private final class AttachmentCameraSession: NSObject, ObservableObject, AVCaptu
             if connection.isVideoOrientationSupported { connection.videoOrientation = .portrait }
             self.pendingPhoto = nil
             let settings = AVCapturePhotoSettings()
-            if flash, self.input?.device.hasFlash == true,
-               self.output.supportedFlashModes.contains(.on) { settings.flashMode = .on }
+            if flash, self.input?.device.isFlashAvailable == true, self.output.supportedFlashModes.contains(.on) {
+                settings.isAutoStillImageStabilizationEnabled = false
+                settings.flashMode = .on
+            }
             self.output.capturePhoto(with: settings, delegate: self)
         }
     }
