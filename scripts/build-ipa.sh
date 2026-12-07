@@ -6,7 +6,7 @@ mkdir -p "$output"
 xcodebuild archive -project NexusAI.xcodeproj -scheme NexusAI -skipMacroValidation \
   -configuration Release -destination 'generic/platform=iOS' \
   -archivePath "$output/NexusAI.xcarchive" \
-  CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=NO NEXUS_CHATGPT_PLAN_CONDITION=
+  CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=NO NEXUS_CHATGPT_PLAN_CONDITION=
 
 app="$output/NexusAI.xcarchive/Products/Applications/NexusAI.app"
 plist="$app/Info.plist"
