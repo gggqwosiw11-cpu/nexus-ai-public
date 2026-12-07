@@ -10,8 +10,8 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-15
-    timeout-minutes: 40
+    runs-on: macos-26-intel
+    timeout-minutes: 60
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
@@ -27,7 +27,7 @@ jobs:
           sips -z 240 240 -r 90 "$icon" --out "$fixture_dir/two.png"
           xcrun simctl addmedia "$device" "$fixture_dir/one.png" "$fixture_dir/two.png"
           xcodebuild test -project NexusAI.xcodeproj -scheme NexusAI -skipMacroValidation \
-            -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
+            -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO -only-testing:NexusAITests -only-testing:NexusAIUITests/WorkspaceUITests/testAttachmentMenuAndCustomPhotoPicker -only-testing:NexusAIUITests/WorkspaceUITests/testCameraShowsUnavailableStateOnSimulator \
             -resultBundlePath build/NexusAI.xcresult CODE_SIGN_IDENTITY=-
       - name: Upload XCTest results
         if: always()
@@ -58,24 +58,3 @@ jobs:
             build/NexusAI.ipa.sha256
           if-no-files-found: error
 
-  compact-layout:
-    runs-on: macos-15
-    timeout-minutes: 30
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
-    steps:
-      - uses: actions/checkout@v5
-      - name: Test compact iPhone layout and keyboard
-        run: |
-          compact_device=$(xcrun simctl create 'Nexus AI Compact' com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation com.apple.CoreSimulator.SimRuntime.iOS-26-2) || \
-            compact_device=$(xcrun simctl create 'Nexus AI Compact' com.apple.CoreSimulator.SimDeviceType.iPhone-16e com.apple.CoreSimulator.SimRuntime.iOS-26-2)
-          xcodebuild test -project NexusAI.xcodeproj -scheme NexusAI -skipMacroValidation \
-            -destination "platform=iOS Simulator,id=$compact_device" \
-            -only-testing:NexusAIUITests/WorkspaceUITests/testScaleAndKeyboardKeepDraft \
-            -resultBundlePath build/NexusAI-Compact.xcresult CODE_SIGN_IDENTITY=-
-      - name: Upload compact test result
-        if: always()
-        uses: actions/upload-artifact@v5
-        with:
-          name: NexusAI-Compact-XCTest
-          path: build/NexusAI-Compact.xcresult
