@@ -1,32 +1,20 @@
 name: iOS
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
-
 permissions:
+  actions: read
   contents: read
-
 jobs:
-  build:
+  verify-icon:
     runs-on: macos-26-intel
-    timeout-minutes: 40
+    timeout-minutes: 10
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v5
-      - name: Package Release IPA
-        id: package
-        if: always() && !cancelled() && github.event_name != 'pull_request'
-        run: bash scripts/build-ipa.sh
-      - name: Upload Release IPA
-        if: always() && steps.package.outcome == 'success'
-        uses: actions/upload-artifact@v5
-        with:
-          name: NexusAI-IPA
-          path: |
-            build/NexusAI.ipa
-            build/NexusAI.ipa.sha256
-          if-no-files-found: error
-
+      - name: Inspect compiled icon scales
+        run: |
+          gh run download 48014398357 -R "$GITHUB_REPOSITORY" -n NexusAI-IPA
+          unzip -q NexusAI.ipa 'Payload/NexusAI.app/Assets.car'
+          xcrun --find assetutil >/dev/null 2>&1 && tool=$(xcrun --find assetutil) || tool=/usr/bin/assetutil
+          "$tool" --info Payload/NexusAI.app/Assets.car > icon-renditions.json
+          python3 -c 'import json; d=json.load(open("icon-renditions.json")); items=[{k:x[k] for k in ("Name","RenditionName","Scale","PixelWidth","PixelHeight") if k in x} for x in d if "AppIcon" in str(x.get("Name","")) or "AppIcon" in str(x.get("RenditionName",""))]; print(json.dumps(items,indent=2)); assert any(x.get("Scale")==3 and x.get("PixelWidth")==180 for x in items), "Expected iPhone 3x rendition"'
