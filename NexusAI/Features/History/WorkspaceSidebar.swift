@@ -92,34 +92,49 @@ struct GlassDrawer: View {
     }
 
     private var actions: some View {
-        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5))
-            : AnyLayout(HStackLayout(spacing: 5))
-        return layout {
-            Button {
-                model.newConversation(project: projectID)
-                close()
-            } label: {
-                Label("New conversation", systemImage: "square.and.pencil")
-                    .workspaceFont(.subheadline, weight: .semibold)
-                    .frame(maxWidth: .infinity, minHeight: style.control, alignment: .leading)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 4)
-                    .foregroundStyle(style.background)
-                    .background { GlassContour(radius: style.controlRadius).fill(style.text) }
-                    .contentShape(GlassContour(radius: style.controlRadius))
+        ViewThatFits(in: .horizontal) {
+            if !textSize.isAccessibilitySize {
+                HStack(spacing: 5) {
+                    newConversationButton(oneLine: true)
+                    newProjectButton
+                }
             }
-            .buttonStyle(GlassPress())
-            GlassIconButton(symbol: "folder.badge.plus", label: "New project") {
-                searchFocused = false
-                editor = .project(nil)
+            VStack(alignment: .leading, spacing: 5) {
+                newConversationButton(oneLine: false)
+                newProjectButton.frame(maxWidth: .infinity, alignment: .trailing)
             }
-            .accessibilityIdentifier("newProject")
         }
+    }
+
+    private func newConversationButton(oneLine: Bool) -> some View {
+        Button {
+            model.newConversation(project: projectID)
+            close()
+        } label: {
+            Label("New conversation", systemImage: "square.and.pencil")
+                .workspaceFont(.footnote, weight: .semibold)
+                .fixedSize(horizontal: oneLine, vertical: true)
+                .frame(maxWidth: .infinity, minHeight: style.control, alignment: .leading)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 4)
+                .foregroundStyle(style.background)
+                .background { GlassContour(radius: style.controlRadius).fill(style.text) }
+                .contentShape(GlassContour(radius: style.controlRadius))
+        }
+        .buttonStyle(GlassPress())
+    }
+
+    private var newProjectButton: some View {
+        GlassIconButton(symbol: "folder.badge.plus", label: "New project") {
+            searchFocused = false
+            editor = .project(nil)
+        }
+        .accessibilityIdentifier("newProject")
     }
 
     private var searchField: some View {
         GlassTextField(symbol: "magnifyingglass") {
-            TextField("Search conversations", text: $search, prompt: Text("Search conversations").foregroundColor(style.secondary))
+            TextField("Search conversations", text: $search, prompt: Text("Search").foregroundColor(style.secondary))
                 .autocorrectionDisabled()
                 .focused($searchFocused)
                 .accessibilityIdentifier("historySearch")
