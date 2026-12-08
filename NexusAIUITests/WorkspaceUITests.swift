@@ -185,10 +185,10 @@ final class WorkspaceUITests: XCTestCase {
         let drawer = app.descendants(matching: .any)["workspaceDrawer"].firstMatch
         XCTAssertTrue(drawer.exists)
         let window = app.windows.firstMatch.frame
-        XCTAssertEqual(drawer.frame.width, window.width / 2, accuracy: 3)
+        XCTAssertEqual(drawer.frame.width, window.width * 0.56, accuracy: 3)
         XCTAssertGreaterThan(drawer.frame.height, window.height * 0.82)
         XCTAssertFalse(app.keyboards.firstMatch.exists)
-        capture("12-half-width-workspace", in: app)
+        capture("12-sidebar-reference-with-chat", in: app)
         app.buttons["workspaceSettings"].tap()
         XCTAssertTrue(app.sliders["interfaceScaleSlider"].waitForExistence(timeout: 5))
         capture("13-interface-scale-settings", in: app)
@@ -225,6 +225,24 @@ final class WorkspaceUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Externally generated · Official App"].waitForExistence(timeout: 5))
     }
 
+    func testWorkspaceSidebarReferenceWithChat() {
+        let app = XCUIApplication()
+        app.launchArguments += ["--ui-testing", "--ui-testing-chat", "-AppleLanguages", "(en)"]
+        app.launch()
+        let transcript = app.scrollViews["transcriptViewport"]
+        XCTAssertTrue(transcript.waitForExistence(timeout: 8))
+        let originalFrame = transcript.frame
+        let toggle = app.buttons["openWorkspace"]
+        toggle.tap()
+        let drawer = app.descendants(matching: .any)["workspaceDrawer"].firstMatch
+        XCTAssertTrue(drawer.waitForExistence(timeout: 4))
+        XCTAssertEqual(drawer.frame.width, app.windows.firstMatch.frame.width * 0.56, accuracy: 3)
+        capture("22-sidebar-reference-with-chat", in: app)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.45)).tap()
+        XCTAssertTrue(toggle.waitForExistence(timeout: 4))
+        XCTAssertEqual(transcript.frame, originalFrame)
+    }
+
     func testWorkspaceDrawerSearchAndSettings() {
         let app = XCUIApplication()
         app.launchArguments += ["--ui-testing", "-AppleLanguages", "(en)"]
@@ -243,8 +261,16 @@ final class WorkspaceUITests: XCTestCase {
         app.buttons["openWorkspace"].tap()
         XCTAssertTrue(app.textFields["historySearch"].waitForExistence(timeout: 4))
         let drawer = app.descendants(matching: .any)["workspaceDrawer"].firstMatch
-        XCTAssertEqual(drawer.frame.width, app.windows.firstMatch.frame.width / 2, accuracy: 3)
-        capture("03-drawer", in: app)
+        XCTAssertEqual(drawer.frame.width, app.windows.firstMatch.frame.width * 0.56, accuracy: 3)
+        let newConversation = app.buttons["workspaceNewConversation"]
+        let newProject = app.buttons["newProject"]
+        let search = app.textFields["historySearch"]
+        let settings = app.buttons["workspaceSettings"]
+        XCTAssertEqual(newConversation.frame.midY, newProject.frame.midY, accuracy: 3)
+        XCTAssertLessThan(newConversation.frame.maxX, newProject.frame.minX)
+        XCTAssertLessThan(newConversation.frame.maxY, search.frame.minY)
+        XCTAssertGreaterThan(settings.frame.minY, drawer.frame.minY + drawer.frame.height * 0.75)
+        capture("03-sidebar-reference", in: app)
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.45)).tap()
         XCTAssertTrue(app.buttons["openWorkspace"].waitForExistence(timeout: 4))
         app.buttons["openWorkspace"].tap()

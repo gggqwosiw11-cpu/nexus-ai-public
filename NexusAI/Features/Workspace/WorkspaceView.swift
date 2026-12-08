@@ -5,6 +5,7 @@ struct WorkspaceView: View {
     @ObservedObject var model: WorkspaceModel
     @Environment(\.colorScheme) private var systemScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.scenePhase) private var scenePhase
     @State private var showDrawer = false
     @State private var sheet: WorkspaceSheet?
@@ -13,6 +14,7 @@ struct WorkspaceView: View {
     @State private var attachmentSource: AttachmentSource?
     @FocusState private var composerFocused: Bool
     @AccessibilityFocusState private var voiceOverFocus: WorkspaceFocus?
+    private let drawerFraction: CGFloat = 0.56
 
     private enum WorkspaceFocus: Hashable { case toolbar, drawer }
 
@@ -36,6 +38,7 @@ struct WorkspaceView: View {
     var body: some View {
         ZStack(alignment: .leading) {
             chatLayout
+                .blur(radius: showDrawer && !reduceTransparency ? 1.25 : 0)
                 .accessibilityHidden(showDrawer || attachmentPanelDraft != nil)
                 .allowsHitTesting(!showDrawer && attachmentPanelDraft == nil)
             if !showDrawer && attachmentPanelDraft == nil {
@@ -50,8 +53,8 @@ struct WorkspaceView: View {
             if showDrawer {
                 GeometryReader { geometry in
                     Button { toggleDrawer(false) } label: {
-                        Rectangle().fill(.black.opacity(0.28))
-                            .frame(width: geometry.size.width / 2)
+                        Rectangle().fill(.black.opacity(style.dark ? 0.38 : 0.19))
+                            .frame(width: geometry.size.width * (1 - drawerFraction))
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
                             .ignoresSafeArea(edges: .vertical)
                     }
@@ -65,7 +68,7 @@ struct WorkspaceView: View {
                         toggleDrawer(false)
                         sheet = .settings
                     })
-                    .frame(width: geometry.size.width / 2)
+                    .frame(width: geometry.size.width * drawerFraction)
                     .accessibilityElement(children: .contain)
                     .accessibilityAddTraits(.isModal)
                     .accessibilityAction(.escape) { toggleDrawer(false) }

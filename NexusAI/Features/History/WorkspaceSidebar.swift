@@ -6,7 +6,7 @@ struct GlassDrawer: View {
     let settings: () -> Void
     @Environment(\.workspaceStyle) private var style
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @FocusState private var searchFocused: Bool
     @State private var search = ""
     @State private var matches: [Conversation] = []
@@ -22,10 +22,13 @@ struct GlassDrawer: View {
     @State private var exporting = false
 
     var body: some View {
-        VStack(spacing: style.metric(10)) {
+        VStack(spacing: style.metric(9)) {
             header
+                .padding(.bottom, style.metric(6))
             history
-            GlassDivider()
+            Rectangle().fill(style.text.opacity(0.14))
+                .frame(height: 1)
+                .accessibilityHidden(true)
             GlassButton(title: "Settings", symbol: "gearshape") {
                 searchFocused = false
                 settings()
@@ -37,8 +40,20 @@ struct GlassDrawer: View {
         .padding(.vertical, style.metric(8))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
-            GlassSurface(material: .frosted, radius: 12)
-                .ignoresSafeArea(edges: .vertical)
+            ZStack {
+                if reduceTransparency {
+                    style.drawer
+                } else {
+                    UIVisualEffectViewRepresentable(
+                        style: style.dark ? .systemThinMaterialDark : .systemThinMaterialLight,
+                        radius: 0
+                    )
+                    style.drawer.opacity(style.dark ? 0.32 : 0.18)
+                }
+            }
+            .ignoresSafeArea(edges: .vertical)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
         .task(id: search) {
             guard !search.isEmpty else { matches = []; return }
@@ -66,16 +81,16 @@ struct GlassDrawer: View {
     }
 
     private var header: some View {
-        HStack(spacing: 4) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 6) {
-                    NexusMark(size: 19).frame(width: 28, height: 28)
-                        .background { GlassCardSurface(radius: 9) }
-                        .accessibilityHidden(true)
-                    drawerTitle.fixedSize(horizontal: true, vertical: false)
-                }
-                drawerTitle
-            }
+        HStack(spacing: style.metric(8)) {
+            Image(systemName: "square.stack.3d.up")
+                .font(.system(size: style.metric(22), weight: .light))
+                .frame(width: style.metric(38), height: style.metric(38))
+                .background { GlassSurface(material: .clear, radius: style.metric(13)) }
+                .accessibilityHidden(true)
+            drawerTitle
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
+                .layoutPriority(1)
             Spacer(minLength: 0)
             GlassIconButton(symbol: "xmark", label: "Close workspace", action: close)
         }
@@ -87,41 +102,39 @@ struct GlassDrawer: View {
 
     private var drawerTitle: some View {
         Text("Workspace")
-            .workspaceFont(.headline, weight: .semibold)
+            .workspaceFont(.callout, weight: .semibold)
             .accessibilityAddTraits(.isHeader)
     }
 
     private var actions: some View {
-        ViewThatFits(in: .horizontal) {
-            if !textSize.isAccessibilitySize {
-                HStack(spacing: 5) {
-                    newConversationButton(oneLine: true)
-                    newProjectButton
-                }
-            }
-            VStack(alignment: .leading, spacing: 5) {
-                newConversationButton(oneLine: false)
-                newProjectButton.frame(maxWidth: .infinity, alignment: .trailing)
-            }
+        HStack(spacing: style.metric(8)) {
+            newConversationButton
+            newProjectButton
         }
     }
 
-    private func newConversationButton(oneLine: Bool) -> some View {
+    private var newConversationButton: some View {
         Button {
             model.newConversation(project: projectID)
             close()
         } label: {
-            Label("New conversation", systemImage: "square.and.pencil")
+            HStack(spacing: style.metric(8)) {
+                Image(systemName: "square.and.pencil").accessibilityHidden(true)
+                Text("New conversation")
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
+                    .layoutPriority(1)
+            }
                 .workspaceFont(.footnote, weight: .semibold)
-                .fixedSize(horizontal: oneLine, vertical: true)
-                .frame(maxWidth: .infinity, minHeight: style.control, alignment: .leading)
-                .padding(.horizontal, 7)
+                .padding(.horizontal, style.metric(10))
                 .padding(.vertical, 4)
+                .frame(maxWidth: .infinity, minHeight: style.control, alignment: .leading)
                 .foregroundStyle(style.background)
-                .background { GlassContour(radius: style.controlRadius).fill(style.text) }
-                .contentShape(GlassContour(radius: style.controlRadius))
+                .background { GlassContour(radius: style.metric(12)).fill(style.text) }
+                .contentShape(GlassContour(radius: style.metric(12)))
         }
         .buttonStyle(GlassPress())
+        .accessibilityIdentifier("workspaceNewConversation")
     }
 
     private var newProjectButton: some View {
@@ -133,22 +146,30 @@ struct GlassDrawer: View {
     }
 
     private var searchField: some View {
-        GlassTextField(symbol: "magnifyingglass") {
-            TextField("Search conversations", text: $search, prompt: Text("Search").foregroundColor(style.secondary))
+        HStack(spacing: style.metric(8)) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(style.secondary)
+                .accessibilityHidden(true)
+            TextField("Search conversations", text: $search, prompt: Text("Search conversations").foregroundColor(style.secondary))
                 .autocorrectionDisabled()
+                .textFieldStyle(.plain)
                 .focused($searchFocused)
                 .accessibilityIdentifier("historySearch")
             if !search.isEmpty {
                 GlassIconButton(symbol: "xmark", label: "Clear search") { search = "" }
             }
         }
+        .workspaceFont(.footnote)
+        .padding(.horizontal, style.metric(10))
+        .frame(minHeight: style.control)
+        .background { GlassSurface(material: .clear, radius: style.metric(12)) }
     }
 
     private var history: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 5) {
                 actions
-                searchField.padding(.vertical, 4)
+                searchField.padding(.top, style.metric(5)).padding(.bottom, style.metric(7))
                 if search.isEmpty { projectsAndHistoryHeader }
                 ForEach(HistoryPeriod.allCases, id: \.self) { period in
                     let rows = visible.filter { HistoryPeriod.period(for: $0.modified) == period }
@@ -173,7 +194,7 @@ struct GlassDrawer: View {
 
     @ViewBuilder private var projectsAndHistoryHeader: some View {
         sectionLabel("Projects")
-        projectRow(Text("All conversations"), symbol: "square.stack", selected: projectID == nil) { projectID = nil }
+        projectRow(Text("All conversations"), symbol: "bag", selected: projectID == nil) { projectID = nil }
         ForEach(model.projects) { project in
             HStack(spacing: 3) {
                 projectRow(Text(project.name), symbol: "folder", selected: projectID == project.id) { projectID = project.id }
@@ -181,7 +202,7 @@ struct GlassDrawer: View {
             }
             .simultaneousGesture(LongPressGesture().onEnded { _ in showMenu(.project(project)) })
         }
-        sectionLabel(archived ? "Archived" : "Recent sessions").padding(.top, 8)
+        sectionLabel(archived ? "Archived" : "Recent sessions").padding(.top, style.metric(9))
         projectRow(archived ? Text("Show active history") : Text("Show archived history"), symbol: "archivebox", selected: false) {
             archived.toggle()
         }
@@ -201,7 +222,7 @@ struct GlassDrawer: View {
     private func projectRow(_ label: Text, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label { label } icon: { Image(systemName: symbol) }
-                .workspaceFont(.subheadline)
+                .workspaceFont(.footnote)
                 .padding(.horizontal, 9)
                 .frame(maxWidth: .infinity, minHeight: style.control, alignment: .leading)
                 .background { if selected { GlassCardSurface(radius: style.controlRadius, selected: true) } }
