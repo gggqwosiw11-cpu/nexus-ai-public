@@ -7,6 +7,7 @@ struct GlassDrawer: View {
     @Environment(\.workspaceStyle) private var style
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.dynamicTypeSize) private var textSize
     @FocusState private var searchFocused: Bool
     @State private var search = ""
     @State private var matches: [Conversation] = []
@@ -118,20 +119,20 @@ struct GlassDrawer: View {
             model.newConversation(project: projectID)
             close()
         } label: {
-            HStack(spacing: style.metric(8)) {
+            HStack(spacing: style.metric(6)) {
                 Image(systemName: "square.and.pencil").accessibilityHidden(true)
                 Text("New conversation")
-                    .lineLimit(2)
+                    .lineLimit(textSize.isAccessibilitySize ? 2 : 1)
                     .minimumScaleFactor(0.8)
                     .layoutPriority(1)
             }
-                .workspaceFont(.footnote, weight: .semibold)
-                .padding(.horizontal, style.metric(10))
-                .padding(.vertical, 4)
-                .frame(maxWidth: .infinity, minHeight: style.control, alignment: .leading)
-                .foregroundStyle(style.background)
-                .background { GlassContour(radius: style.metric(12)).fill(style.text) }
-                .contentShape(GlassContour(radius: style.metric(12)))
+            .workspaceFont(.footnote, weight: .semibold)
+            .padding(.horizontal, style.metric(8))
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, minHeight: style.control, alignment: .leading)
+            .foregroundStyle(style.background)
+            .background { GlassContour(radius: style.metric(12)).fill(style.text) }
+            .contentShape(GlassContour(radius: style.metric(12)))
         }
         .buttonStyle(GlassPress())
         .accessibilityIdentifier("workspaceNewConversation")
