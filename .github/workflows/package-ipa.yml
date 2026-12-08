@@ -1,0 +1,23 @@
+name: Package iOS IPA
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v5
+      - name: Archive and package arm64 IPA
+        run: bash scripts/build-ipa.sh
+      - name: Upload IPA and checksum
+        uses: actions/upload-artifact@v5
+        with:
+          name: NexusAI-IPA
+          path: |
+            build/NexusAI.ipa
+            build/NexusAI.ipa.sha256
+          if-no-files-found: error
