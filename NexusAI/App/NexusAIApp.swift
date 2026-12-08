@@ -59,6 +59,12 @@ private struct WorkspaceRoot: View {
             if testing, ProcessInfo.processInfo.arguments.contains("--ui-testing-chat") {
                 try loadChatFixture(into: storage)
             }
+            if testing, ProcessInfo.processInfo.arguments.contains("--ui-testing-long-history") {
+                for index in 1...24 {
+                    try storage.save(Conversation(title: "Fixture session \(index)", provider: .openAI, model: "fixture",
+                                                  modified: Date().addingTimeInterval(-Double(25 - index))))
+                }
+            }
             #endif
             let transport = HTTPProviderTransport()
             let credentials = KeychainCredentials()

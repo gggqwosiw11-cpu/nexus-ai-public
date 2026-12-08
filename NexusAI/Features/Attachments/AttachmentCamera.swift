@@ -4,6 +4,7 @@ import SwiftUI
 import UIKit
 
 struct AttachmentCamera: View {
+    let autoSend: Bool
     let finished: (StagedImage) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -17,7 +18,7 @@ struct AttachmentCamera: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            if let photo = camera.photo, let image = UIImage(data: photo.data) {
+            if !autoSend, let photo = camera.photo, let image = UIImage(data: photo.data) {
                 Image(uiImage: image).resizable().scaledToFit()
                     .accessibilityLabel("Captured photo")
                     .accessibilityIdentifier("cameraPhotoReview")
@@ -53,6 +54,9 @@ struct AttachmentCamera: View {
         .preferredColorScheme(.dark)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: camera.photo?.id)
         .task { await resume() }
+        .onChange(of: camera.photo?.id) { _ in
+            if autoSend, let photo = camera.photo { finish(photo) }
+        }
         .onChange(of: scenePhase) { phase in
             if phase == .active { Task { await resume() } }
             else if phase == .background { camera.stop() }
@@ -95,9 +99,12 @@ struct AttachmentCamera: View {
 
     private var controls: some View {
         HStack(spacing: 12) {
-            GlassIconButton(symbol: "chevron.left", label: "Close camera") { dismiss() }
+            GlassIconButton(symbol: "chevron.left", label: "Close camera") {
+                visible = false
+                dismiss()
+            }
             Spacer(minLength: 0)
-            if let photo = camera.photo {
+            if !autoSend, let photo = camera.photo {
                 Button("Retake") {
                     camera.photo = nil
                     camera.start()
@@ -105,8 +112,7 @@ struct AttachmentCamera: View {
                 .frame(minHeight: 44)
                 Spacer(minLength: 0)
                 GlassButton(title: "Use Photo", symbol: "checkmark", prominent: true) {
-                    finished(photo)
-                    dismiss()
+                    finish(photo)
                 }
             } else {
                 Button(action: camera.capture) {
@@ -120,7 +126,7 @@ struct AttachmentCamera: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Take photo")
-                .disabled(!camera.ready || camera.capturing)
+                .disabled(!camera.ready || camera.capturing || camera.photo != nil)
                 .opacity(camera.ready ? 1 : 0.45)
                 Spacer(minLength: 0)
                 Menu {
@@ -146,6 +152,13 @@ struct AttachmentCamera: View {
                 .disabled(camera.capturing || (!camera.canSwitch && !camera.hasFlash && !camera.canRetry))
             }
         }
+    }
+
+    private func finish(_ photo: StagedImage) {
+        guard visible else { return }
+        visible = false
+        dismiss()
+        finished(photo)
     }
 
     private func resume() async {

@@ -20,6 +20,11 @@ struct TranscriptView: View {
                             isGenerating: model.activeGeneration == model.activeConversation?.id && message.status == .generating
                         )
                     }
+                    if let reply = model.retryablePhotoReply {
+                        GlassButton(title: "Retry photo message", symbol: "arrow.clockwise") {
+                            model.send(retryingPhotoReply: reply)
+                        }
+                    }
                     Color.clear.frame(height: 1)
                         .id("end")
                         .background {

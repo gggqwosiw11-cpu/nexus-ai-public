@@ -417,22 +417,117 @@ private struct ProviderSettingsView: View {
 struct ConversationSettingsSheet: View {
     @ObservedObject var model: WorkspaceModel
     @Environment(\.workspaceStyle) private var style
+    @State private var preview: SystemPromptPreset?
+    @State private var editing: SystemPromptPreset?
+    @State private var pendingDelete: SystemPromptPreset?
 
     var body: some View {
-        GlassSheet(title: Text("Generation settings")) {
+        GlassSheet(title: Text("Chat settings")) {
             ScrollView {
-                GlassSection(title: "Conversation") {
-                    GenerationControls(settings: Binding(
-                        get: { model.activeConversation?.settings ?? GenerationSettings() },
-                        set: { model.updateConversationSettings($0) }
-                    ), planUsage: model.usesChatGPTPlan)
+                VStack(spacing: 14) {
+                    GlassSection(title: "System Prompt") {
+                        if let preset = editing {
+                            editor(preset)
+                        } else {
+                            presetList
+                        }
+                    }
+                    GlassSection(title: "Camera") {
+                        GlassToggle(title: "Auto-send photos", isOn: Binding(
+                            get: { model.preferences.autoSendPhotos == true },
+                            set: { model.setAutoSendPhotos($0) }
+                        ))
+                        Text("Automatically send a photo to the current chat immediately after capture.")
+                            .workspaceFont(.footnote).foregroundStyle(style.secondary)
+                            .padding(.bottom, 8)
+                    }
+                    DisclosureGroup("Generation options") {
+                        GenerationControls(settings: Binding(
+                            get: { model.conversationSettings },
+                            set: { model.updateConversationSettings($0) }
+                        ), planUsage: model.usesChatGPTPlan)
+                    }
+                    .workspaceFont(.subheadline)
                 }
                 .padding(.horizontal, style.gutter)
                 .padding(.vertical, 12)
             }
             .scrollDismissesKeyboard(.interactively)
         }
+        .confirmationDialog("Delete this preset?", isPresented: Binding(
+            get: { pendingDelete != nil },
+            set: { if !$0 { pendingDelete = nil } }
+        ), titleVisibility: .visible, presenting: pendingDelete) { preset in
+            Button("Delete", role: .destructive) {
+                model.saveSystemPromptPresets((model.preferences.customSystemPrompts ?? []).filter { $0.id != preset.id })
+                preview = nil
+                pendingDelete = nil
+            }
+        }
         .workspaceErrors(model)
+    }
+
+    private var presetList: some View {
+        let selected = model.systemPromptPresets.first { $0.id == model.conversationSettings.systemPromptPresetID }
+        return VStack(alignment: .leading, spacing: 4) {
+            GlassActionRow(title: "Default", symbol: selected == nil ? "checkmark.circle.fill" : "circle") {
+                model.setSystemPromptPreset(nil)
+                preview = nil
+            }
+            .accessibilityAddTraits(selected == nil ? .isSelected : [])
+            ForEach(model.systemPromptPresets) { preset in
+                GlassActionRow(title: LocalizedStringKey(preset.name),
+                               symbol: selected?.id == preset.id ? "checkmark.circle.fill" : "text.alignleft") {
+                    preview = preview == preset ? nil : preset
+                }
+                .accessibilityAddTraits(selected?.id == preset.id ? .isSelected : [])
+                if preview == preset {
+                    Text(preset.prompt)
+                        .workspaceFont(.footnote).foregroundStyle(style.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    GlassButton(title: "Use preset", symbol: "checkmark", prominent: true) {
+                        model.setSystemPromptPreset(preset.id)
+                        preview = nil
+                    }
+                    if !SystemPromptPreset.builtIn.contains(where: { $0.id == preset.id }) {
+                        GlassActionRow(title: "Edit preset", symbol: "pencil") { editing = preset }
+                        GlassActionRow(title: "Delete preset", symbol: "trash", destructive: true) { pendingDelete = preset }
+                    }
+                }
+            }
+            GlassActionRow(title: "New custom preset", symbol: "plus") {
+                editing = SystemPromptPreset(name: "", prompt: "")
+            }
+            if model.officialDestination != nil {
+                Text("Official apps manage their own instructions. This preset applies to API requests.")
+                    .workspaceFont(.footnote).foregroundStyle(style.secondary)
+            }
+        }
+    }
+
+    private func editor(_ preset: SystemPromptPreset) -> some View {
+        let name = preset.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let prompt = preset.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        return VStack(alignment: .leading, spacing: 8) {
+            GlassTextField(symbol: "pencil") {
+                TextField("Preset name", text: Binding(get: { editing?.name ?? "" }, set: { editing?.name = $0 }))
+            }
+            GlassTextField(symbol: "text.alignleft") {
+                TextField("System prompt", text: Binding(get: { editing?.prompt ?? "" }, set: { editing?.prompt = $0 }), axis: .vertical)
+                    .lineLimit(3...8).padding(.vertical, 8)
+            }
+            GlassButton(title: "Save preset", symbol: "checkmark", prominent: true) {
+                var presets = model.preferences.customSystemPrompts ?? []
+                let updated = SystemPromptPreset(id: preset.id, name: name, prompt: prompt)
+                if let index = presets.firstIndex(where: { $0.id == preset.id }) { presets[index] = updated }
+                else { presets.append(updated) }
+                model.saveSystemPromptPresets(presets)
+                preview = updated
+                editing = nil
+            }
+            .disabled(name.isEmpty || prompt.isEmpty)
+            GlassActionRow(title: "Cancel", symbol: "xmark") { editing = nil }
+        }
     }
 }
 

@@ -86,8 +86,23 @@ struct Message: Codable, Identifiable, Equatable {
 
 struct GenerationSettings: Codable, Equatable {
     var instructions = ""
+    var systemPromptPresetID: String? = nil
     var maximumOutput = 2048
     var streaming = true
+}
+
+struct SystemPromptPreset: Codable, Identifiable, Equatable {
+    var id = UUID().uuidString
+    var name: String
+    var prompt: String
+
+    static let builtIn: [Self] = [
+        .init(id: "general", name: "General Assistant", prompt: "Help with a wide range of tasks. Give clear, practical answers and ask for clarification when needed."),
+        .init(id: "coding", name: "Coding Assistant", prompt: "Help with programming and technical tasks. Explain your reasoning, use concrete examples, and consider edge cases."),
+        .init(id: "study", name: "Study Assistant", prompt: "Teach concepts step by step with examples. Adapt explanations to the learner’s level."),
+        .init(id: "concise", name: "Concise", prompt: "Answer briefly and directly. Include only details needed to answer the question."),
+        .init(id: "research", name: "Research", prompt: "Analyze the question in detail. Distinguish evidence from assumptions, state uncertainty, and cite sources when available.")
+    ]
 }
 
 struct Conversation: Codable, Identifiable, Equatable {
@@ -132,6 +147,8 @@ struct Preferences: Codable, Equatable {
     var lastConversationID: UUID?
     var openAIBilling: OpenAIBilling? = nil
     var interfaceScale: Int? = nil
+    var customSystemPrompts: [SystemPromptPreset]? = nil
+    var autoSendPhotos: Bool? = nil
     var effectiveInterfaceScale: Int { InterfaceScale.normalized(interfaceScale ?? 100) }
 }
 

@@ -3,6 +3,51 @@ import UIKit
 @testable import NexusAI
 
 final class WorkspaceTests: XCTestCase {
+    @MainActor
+    func testAutoSendPhotoRetriesSavedTurnAndKeepsConversationPresets() async throws {
+        let path = freshDirectory()
+        defer { try? FileManager.default.removeItem(at: path) }
+        let repository = try WorkspaceRepository(directory: path, inMemory: true)
+        let adapter = PhotoRetryProvider()
+        let model = try WorkspaceModel(repository: repository, credentials: FixtureCredentials(), providers: [adapter])
+        await model.connect(.openAI)
+        let preset = SystemPromptPreset(name: "Fixture", prompt: "Describe the photo.")
+        model.saveSystemPromptPresets([preset])
+        model.setSystemPromptPreset(preset.id)
+        model.setAutoSendPhotos(true)
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { _ in }
+        let photo = try ImagePreparation.prepare(image, name: "Camera")
+        let session = model.draftSessionID
+        model.acceptCameraPhoto(photo, session: session, autoSend: true)
+        model.acceptCameraPhoto(photo, session: session, autoSend: true)
+        for _ in 0..<100 where model.activeGeneration != nil { await Task.yield() }
+        let conversation = try XCTUnwrap(model.activeConversation)
+        let responseID = try XCTUnwrap(model.retryablePhotoReply)
+        XCTAssertEqual(model.messages.first?.attachments, [photo.attachment])
+        XCTAssertEqual(model.messages.last?.text, "Partial")
+        model.send(retryingPhotoReply: responseID)
+        for _ in 0..<100 where model.activeGeneration != nil { await Task.yield() }
+        let saved = try repository.messages(in: conversation.id)
+        XCTAssertEqual(saved.count, 2)
+        XCTAssertEqual(saved.last?.text, "Success")
+        XCTAssertEqual(saved.last?.id, responseID)
+        XCTAssertEqual(adapter.requests.map(\.instructions), [preset.prompt, preset.prompt])
+        XCTAssertEqual(adapter.requests.compactMap { $0.turns.last?.images }, [[photo.data], [photo.data]])
+        XCTAssertTrue(model.images.isEmpty)
+        model.newConversation()
+        XCTAssertNil(model.conversationSettings.systemPromptPresetID)
+        model.acceptCameraPhoto(photo, session: session, autoSend: true)
+        XCTAssertTrue(model.images.isEmpty)
+        model.acceptCameraPhoto(photo, session: model.draftSessionID, autoSend: false)
+        XCTAssertEqual(model.images.map(\.id), [photo.id])
+        XCTAssertEqual(adapter.requests.count, 2)
+        model.open(conversation)
+        let restored = try WorkspaceModel(repository: repository, credentials: FixtureCredentials(), providers: [adapter])
+        XCTAssertEqual(restored.conversationSettings.systemPromptPresetID, preset.id)
+        XCTAssertEqual(restored.preferences.customSystemPrompts, [preset])
+        XCTAssertEqual(restored.preferences.autoSendPhotos, true)
+    }
+
     func testCameraZoomSliderMapsAndClampsEachHardwareRange() {
         let ultraWide = CameraZoomRange(minimum: 1, maximum: 16, wideFactor: 2)
         XCTAssertTrue(ultraWide.canAdjust)
@@ -176,6 +221,30 @@ final class WorkspaceTests: XCTestCase {
 
     private func freshDirectory() -> URL {
         FileManager.default.temporaryDirectory.appendingPathComponent("NexusTest-" + UUID().uuidString)
+    }
+}
+
+@MainActor
+private final class PhotoRetryProvider: AIProvider {
+    let id = ProviderID.openAI
+    private(set) var requests: [ChatRequest] = []
+
+    func availableModels(_ key: String) async throws -> [AIModel] {
+        [AIModel(provider: id, id: "vision-fixture", name: "Vision", summary: "", vision: true)]
+    }
+
+    func sendMessage(_ request: ChatRequest, key: String, emit: (GenerationEvent) -> Void) async throws {
+        try await streamMessage(request, key: key, emit: emit)
+    }
+
+    func streamMessage(_ request: ChatRequest, key: String, emit: (GenerationEvent) -> Void) async throws {
+        requests.append(request)
+        if requests.count == 1 {
+            emit(.text("Partial"))
+            throw ProviderError.interrupted
+        }
+        emit(.text("Success"))
+        emit(.completed)
     }
 }
 

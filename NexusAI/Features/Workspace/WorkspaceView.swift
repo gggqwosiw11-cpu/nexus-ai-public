@@ -174,9 +174,11 @@ struct WorkspaceView: View {
                     }
                     .accessibilityIdentifier("composerScale")
                 }
-                if model.activeConversation != nil {
-                    GlassIconButton(symbol: "slider.horizontal.3", label: "Conversation settings") { sheet = .generation }
+                GlassIconButton(symbol: "slider.horizontal.3", label: "Chat settings") {
+                    composerFocused = false
+                    sheet = .generation
                 }
+                .accessibilityIdentifier("chatSettings")
                 GlassIconButton(symbol: "square.and.pencil", label: "New conversation") { model.newConversation() }
             }
         }

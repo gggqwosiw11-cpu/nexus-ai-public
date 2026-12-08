@@ -28,6 +28,7 @@ final class WorkspaceModel: ObservableObject {
     @Published private(set) var images: [StagedImage] = []
     @Published private(set) var activeGeneration: UUID?
     @Published var draft = ""
+    @Published private var draftSettings: GenerationSettings?
     @Published var errorMessage: String?
     @Published private(set) var planErrorDiagnostics: String?
     let response = LiveResponse()
@@ -147,6 +148,7 @@ final class WorkspaceModel: ObservableObject {
         messages = []
         draft = ""
         images = []
+        draftSettings = nil
         draftProject = project
         draftProvider = preferences.provider
         draftHybridRoute = nil
@@ -221,9 +223,40 @@ final class WorkspaceModel: ObservableObject {
     }
 
     func updateConversationSettings(_ settings: GenerationSettings) {
-        guard var conversation = activeConversation else { return }
+        guard var conversation = activeConversation else { draftSettings = settings; return }
         conversation.settings = settings
         update(conversation)
+    }
+
+    var conversationSettings: GenerationSettings {
+        activeConversation?.settings ?? draftSettings ?? preferences.chat
+    }
+
+    var systemPromptPresets: [SystemPromptPreset] {
+        SystemPromptPreset.builtIn + (preferences.customSystemPrompts ?? [])
+    }
+
+    func setSystemPromptPreset(_ id: String?) {
+        var settings = conversationSettings
+        settings.systemPromptPresetID = id
+        updateConversationSettings(settings)
+    }
+
+    func setAutoSendPhotos(_ enabled: Bool) {
+        var updated = preferences
+        updated.autoSendPhotos = enabled
+        saveChatPreferences(updated)
+    }
+
+    func saveSystemPromptPresets(_ presets: [SystemPromptPreset]) {
+        var updated = preferences
+        updated.customSystemPrompts = presets
+        saveChatPreferences(updated)
+    }
+
+    private func saveChatPreferences(_ updated: Preferences) {
+        do { try repository.save(updated); preferences = updated }
+        catch { report(error) }
     }
 
     func update(_ conversation: Conversation) {
@@ -272,6 +305,23 @@ final class WorkspaceModel: ObservableObject {
     func addImage(_ image: StagedImage) {
         guard images.count < ImagePreparation.maximumCount else { report(WorkspaceError.fileTooLarge); return }
         images.append(image)
+    }
+
+    func acceptCameraPhoto(_ photo: StagedImage, session: UUID, autoSend: Bool) {
+        guard session == draftSessionID, !images.contains(where: { $0.id == photo.id }) else { return }
+        guard !messages.contains(where: { $0.attachments.contains(photo.attachment) }) else { return }
+        guard images.count < ImagePreparation.maximumCount else { report(WorkspaceError.fileTooLarge); return }
+        addImage(photo)
+        guard autoSend else { return }
+        guard officialDestination == nil else {
+            errorMessage = "Photo kept in the composer. Choose an API model with Vision to send it."
+            return
+        }
+        guard generation == nil else {
+            errorMessage = "Photo kept in the composer. Send it after the current response finishes."
+            return
+        }
+        send()
     }
 
     func removeImage(_ id: UUID) { images.removeAll { $0.id == id } }
@@ -410,8 +460,19 @@ final class WorkspaceModel: ObservableObject {
     func stop() { generation?.cancel() }
     func checkpoint() { flushPartial?() }
 
-    func send() {
+    var retryablePhotoReply: UUID? {
+        guard generation == nil, messages.count >= 2, let reply = messages.last,
+              reply.role == .assistant, reply.status == .failed || reply.status == .stopped,
+              reply.provider == draftProvider, reply.model == draftModel,
+              reply.hybridRoute == draftHybridRoute,
+              (reply.openAIBilling ?? .apiKey) == draftOpenAIBilling,
+              !messages[messages.count - 2].attachments.isEmpty else { return nil }
+        return reply.id
+    }
+
+    func send(retryingPhotoReply retryID: UUID? = nil) {
         guard generation == nil else { return }
+        if let retryID, retryID != retryablePhotoReply { return }
         if let officialDestination { startHandoff(officialDestination); return }
         do {
             guard !billingMismatch else { throw ChatGPTPlanError.billingMismatch }
@@ -431,12 +492,26 @@ final class WorkspaceModel: ObservableObject {
                 key = plan ? nil : try credentials.key(for: draftProvider)
             }
             if !plan && key == nil { throw CredentialError.missing }
+            if retryID != nil, let conversation = activeConversation, var assistant = messages.last {
+                guard model.vision else { throw ProviderError.incompatibleImages }
+                let user = messages[messages.count - 2]
+                let staged = try user.attachments.map {
+                    StagedImage(attachment: $0, data: try Data(contentsOf: repository.url(for: $0)))
+                }
+                let request = try buildRequest(model: model, conversation: conversation, input: user.text,
+                                               history: Array(messages.dropLast(2)), staged: staged)
+                assistant.status = .generating
+                try repository.saveMessage(assistant, in: conversation.id)
+                messages[messages.count - 1] = assistant
+                beginGeneration(adapter, key: key, plan: plan, request: request, conversation: conversation, assistant: assistant)
+                return
+            }
             guard images.isEmpty || model.vision else { throw ProviderError.incompatibleImages }
             let input = draft.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !input.isEmpty || !images.isEmpty else { return }
             var conversation = activeConversation ?? Conversation(
                 title: makeTitle(input), provider: draftProvider, model: draftModel,
-                projectID: draftProject, settings: preferences.chat,
+                projectID: draftProject, settings: conversationSettings,
                 openAIBilling: draftHybridRoute == nil && draftProvider == .openAI ? draftOpenAIBilling : nil,
                 hybridRoute: draftHybridRoute, providerName: draftCustomProvider?.name
             )
@@ -450,20 +525,27 @@ final class WorkspaceModel: ObservableObject {
                 provider: draftProvider, model: draftModel,
                 openAIBilling: conversation.openAIBilling, hybridRoute: draftHybridRoute, providerName: draftCustomProvider?.name
             )
-            let request = try buildRequest(model: model, conversation: conversation, input: input)
+            let request = try buildRequest(model: model, conversation: conversation, input: input, history: messages, staged: images)
             try repository.saveTurn(conversation, user: user, assistant: assistant, images: images)
             activeConversation = conversation
             messages.append(contentsOf: [user, assistant])
             draftCache[conversation.id] = nil
             draft = ""
             images = []
-            activeGeneration = conversation.id
-            generationUsesChatGPT = plan
-            response.reset()
-            generation = Task { await run(adapter, key: key, plan: plan, request: request, conversation: conversation, assistant: assistant) }
+            beginGeneration(adapter, key: key, plan: plan, request: request, conversation: conversation, assistant: assistant)
             rememberConversation(conversation.id)
             try refresh()
         } catch { report(error) }
+    }
+
+    private func beginGeneration(
+        _ adapter: any AIProvider, key: String?, plan: Bool, request: ChatRequest,
+        conversation: Conversation, assistant: Message
+    ) {
+        activeGeneration = conversation.id
+        generationUsesChatGPT = plan
+        response.reset()
+        generation = Task { await run(adapter, key: key, plan: plan, request: request, conversation: conversation, assistant: assistant) }
     }
 
     private func run(
@@ -471,6 +553,7 @@ final class WorkspaceModel: ObservableObject {
         conversation: Conversation, assistant: Message
     ) async {
         var result = assistant
+        var receivedText = false
         let clock = ContinuousClock()
         var lastSaved = clock.now
         var lastRendered = clock.now
@@ -488,6 +571,10 @@ final class WorkspaceModel: ObservableObject {
         let emit: (GenerationEvent) -> Void = { event in
             switch event {
             case .text(let delta):
+                if !receivedText {
+                    result.text = ""
+                    receivedText = true
+                }
                 result.text += delta
                 if self.response.visibleText.isEmpty || lastRendered.duration(to: clock.now) >= .milliseconds(50) {
                     self.response.update(result.text)
@@ -537,14 +624,16 @@ final class WorkspaceModel: ObservableObject {
         }
     }
 
-    private func buildRequest(model: AIModel, conversation: Conversation, input: String) throws -> ChatRequest {
+    private func buildRequest(
+        model: AIModel, conversation: Conversation, input: String, history: [Message], staged: [StagedImage]
+    ) throws -> ChatRequest {
         var instructions = [
             projects.first(where: { $0.id == conversation.projectID })?.instructions ?? "",
+            systemPromptPresets.first { $0.id == conversation.settings.systemPromptPresetID }?.prompt ?? "",
             conversation.settings.instructions
         ]
         var turns: [ChatRequest.Turn] = []
         var imageBytes = 0
-        let history = messages
         for message in history {
             if message.role == .system {
                 instructions.append(message.text)
@@ -562,9 +651,9 @@ final class WorkspaceModel: ObservableObject {
                 turns.append(.init(role: message.role, text: message.text, images: attachments))
             }
         }
-        imageBytes += images.reduce(0) { $0 + $1.data.count }
+        imageBytes += staged.reduce(0) { $0 + $1.data.count }
         guard imageBytes <= ImagePreparation.maximumRequestImages else { throw WorkspaceError.fileTooLarge }
-        turns.append(.init(role: .user, text: input, images: images.map(\.data)))
+        turns.append(.init(role: .user, text: input, images: staged.map(\.data)))
         return ChatRequest(
             model: model,
             instructions: instructions.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.joined(separator: "\n\n"),
@@ -675,7 +764,7 @@ extension WorkspaceModel {
         do {
             if let pendingHandoff { displayedHandoff = pendingHandoff; return }
             var conversation = activeConversation ?? Conversation(title: makeTitle(input), provider: destination.provider,
-                model: destination.rawValue, projectID: draftProject, settings: preferences.chat, hybridRoute: .official(destination))
+                model: destination.rawValue, projectID: draftProject, settings: conversationSettings, hybridRoute: .official(destination))
             let session = PendingHandoff(destination: destination, prompt: input)
             conversation.modified = Date()
             conversation.pendingHandoff = session

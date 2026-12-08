@@ -243,6 +243,45 @@ final class WorkspaceUITests: XCTestCase {
         XCTAssertEqual(transcript.frame, originalFrame)
     }
 
+    func testLongWorkspaceHistoryScrollsWithFixedControls() {
+        let app = XCUIApplication()
+        app.launchArguments += ["--ui-testing", "--ui-testing-long-history", "-AppleLanguages", "(en)"]
+        app.launch()
+        let open = app.buttons["openWorkspace"]
+        XCTAssertTrue(open.waitForExistence(timeout: 8))
+        open.tap()
+        let search = app.textFields["historySearch"]
+        XCTAssertTrue(search.waitForExistence(timeout: 4))
+        search.tap()
+        search.typeText("Fixture")
+        let history = app.scrollViews["workspaceHistory"]
+        XCTAssertTrue(history.waitForExistence(timeout: 4))
+        let last = app.staticTexts["Fixture session 1"]
+        for _ in 0..<12 where !last.isHittable { history.swipeUp() }
+        XCTAssertTrue(last.isHittable)
+        XCTAssertTrue(app.buttons["workspaceNewConversation"].isHittable)
+        XCTAssertTrue(app.buttons["workspaceSettings"].isHittable)
+        last.tap()
+        XCTAssertTrue(open.waitForExistence(timeout: 4))
+    }
+
+    func testChatSettingsPreviewsAndSelectsPreset() {
+        let app = XCUIApplication()
+        app.launchArguments += ["--ui-testing", "-AppleLanguages", "(en)"]
+        app.launch()
+        let settings = app.buttons["chatSettings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 8))
+        settings.tap()
+        let preset = app.buttons["Concise"]
+        XCTAssertTrue(preset.waitForExistence(timeout: 4))
+        preset.tap()
+        let use = app.buttons["Use preset"]
+        XCTAssertTrue(use.waitForExistence(timeout: 4))
+        use.tap()
+        XCTAssertTrue(preset.isSelected)
+        capture("23-chat-settings", in: app)
+    }
+
     func testWorkspaceDrawerSearchAndSettings() {
         let app = XCUIApplication()
         app.launchArguments += ["--ui-testing", "-AppleLanguages", "(en)"]

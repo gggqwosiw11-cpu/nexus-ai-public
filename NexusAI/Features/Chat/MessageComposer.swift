@@ -15,13 +15,14 @@ struct GlassComposer: View {
     @Environment(\.dynamicTypeSize) private var textSize
     @State private var showPhotos = false
     @State private var showCamera = false
+    @State private var autoSendCapture = false
     @State private var loadingPhotos = false
     @State private var selectedImage: StagedImage?
     @State private var showFiles = false
     @State private var attachmentDraft: UUID?
 
     var body: some View {
-        GlassPanel(material: focused.wrappedValue ? .frosted : .clear, radius: style.panelRadius) {
+        GlassPanel(material: .frosted, radius: style.panelRadius) {
             VStack(alignment: .leading, spacing: style.metric(3)) {
                 inputSurface
                 if let pending = model.pendingHandoff {
@@ -29,11 +30,11 @@ struct GlassComposer: View {
                         .padding(.horizontal, style.metric(13))
                 }
             }
-            .padding(.bottom, style.metric(7))
+            .padding(.bottom, style.metric(4))
         }
         .overlay {
             GlassContour(radius: style.panelRadius)
-                .strokeBorder(style.text.opacity(focused.wrappedValue ? 0.26 : 0), lineWidth: 1)
+                .strokeBorder(style.text.opacity(focused.wrappedValue ? 0.26 : 0.16), lineWidth: 1)
                 .allowsHitTesting(false)
                 .animation(reduceMotion ? nil : GlassTokens.motion, value: focused.wrappedValue)
         }
@@ -52,8 +53,9 @@ struct GlassComposer: View {
             importImageFile(result)
         }
         .fullScreenCover(isPresented: $showCamera) {
-            AttachmentCamera {
-                attach([$0])
+            AttachmentCamera(autoSend: autoSendCapture) { photo in
+                guard let session = attachmentDraft else { return }
+                model.acceptCameraPhoto(photo, session: session, autoSend: autoSendCapture)
             }
         }
         .sheet(item: $selectedImage) { image in
@@ -107,7 +109,8 @@ struct GlassComposer: View {
                 .focused(focused)
                 .accessibilityIdentifier("messageInput")
                 .padding(.horizontal, style.metric(16))
-                .padding(.vertical, style.metric(11))
+                .padding(.top, style.metric(14))
+                .padding(.bottom, style.metric(8))
             if textSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: style.metric(4)) {
                     modelControl
@@ -135,20 +138,23 @@ struct GlassComposer: View {
 
     private var modelControl: some View {
         Button(action: chooseModel) {
-            HStack(spacing: style.metric(4)) {
-                Image(systemName: "chevron.up.chevron.down").workspaceFont(.caption2, weight: .semibold)
+            HStack(spacing: style.metric(8)) {
+                Image(systemName: "chevron.up.chevron.down").workspaceFont(.caption, weight: .semibold)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(model.draftProviderName).workspaceFont(.caption2, weight: .medium).foregroundStyle(style.secondary)
+                    Text(model.draftProviderName).workspaceFont(.caption, weight: .medium).foregroundStyle(style.text)
+                        .lineLimit(1)
                     if model.officialDestination != nil { Text("Official App").lineLimit(1) }
                     else if let selected = model.model { Text(selected.name).lineLimit(2) }
                     else { Text("Select model").lineLimit(1) }
                 }
                 .workspaceFont(.caption, weight: .semibold)
+                Image(systemName: "chevron.down").workspaceFont(.caption2, weight: .semibold)
+                    .accessibilityHidden(true)
             }
-            .padding(.horizontal, style.metric(8))
+            .padding(.horizontal, style.metric(12))
             .padding(.vertical, style.metric(2))
-            .frame(minHeight: style.metric(34))
+            .frame(minHeight: style.metric(36))
             .background { GlassCardSurface(radius: style.metric(17)) }
             .frame(minWidth: 44, minHeight: 44)
             .contentShape(Capsule())
@@ -163,8 +169,8 @@ struct GlassComposer: View {
         Button(action: openAttachments) {
             Image(systemName: "plus")
                 .font(.system(size: style.metric(14), weight: .semibold))
-                .frame(width: style.metric(34), height: style.metric(34))
-                .background { GlassSurface(material: .clear, radius: style.metric(17)) }
+                .frame(width: style.metric(36), height: style.metric(36))
+                .background { GlassSurface(material: .clear, radius: style.metric(18)) }
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
         }
@@ -199,7 +205,9 @@ struct GlassComposer: View {
         attachmentDraft = model.draftSessionID
         switch source {
         case .photos: showPhotos = true
-        case .camera: showCamera = true
+        case .camera:
+            autoSendCapture = model.preferences.autoSendPhotos == true
+            showCamera = true
         case .files: showFiles = true
         }
     }
@@ -237,9 +245,13 @@ struct GlassComposer: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel("Preview image")
                         Button { model.removeImage(image.id) } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .symbolRenderingMode(.palette)
-                                .foregroundStyle(.white, .black)
+                            Image(systemName: "xmark")
+                                .font(.system(size: 8, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 18, height: 18)
+                                .background(.ultraThinMaterial, in: Circle())
+                                .environment(\.colorScheme, .dark)
+                                .padding(3)
                                 .frame(width: 44, height: 44, alignment: .topTrailing)
                                 .contentShape(Rectangle())
                         }

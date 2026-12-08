@@ -17,7 +17,6 @@ struct GlassDrawer: View {
     @State private var menu: SidebarItem?
     @State private var moveOptions = false
     @State private var afterMenu: (() -> Void)?
-    @State private var revealed: UUID?
     @State private var pendingDelete: SidebarItem?
     @State private var exported: BackupDocument?
     @State private var exporting = false
@@ -26,7 +25,10 @@ struct GlassDrawer: View {
         VStack(spacing: style.metric(9)) {
             header
                 .padding(.bottom, style.metric(6))
+            actions
+            searchField
             history
+                .layoutPriority(1)
             Rectangle().fill(style.text.opacity(0.14))
                 .frame(height: 1)
                 .accessibilityHidden(true)
@@ -169,8 +171,6 @@ struct GlassDrawer: View {
     private var history: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 5) {
-                actions
-                searchField.padding(.top, style.metric(5)).padding(.bottom, style.metric(7))
                 if search.isEmpty { projectsAndHistoryHeader }
                 ForEach(HistoryPeriod.allCases, id: \.self) { period in
                     let rows = visible.filter { HistoryPeriod.period(for: $0.modified) == period }
@@ -187,7 +187,8 @@ struct GlassDrawer: View {
                         .padding(.vertical, 8)
                 }
             }
-            .padding(.vertical, 3)
+            .padding(.top, 3)
+            .padding(.bottom, 12)
         }
         .scrollDismissesKeyboard(.interactively)
         .accessibilityIdentifier("workspaceHistory")
@@ -256,23 +257,6 @@ struct GlassDrawer: View {
             }
             .background {
                 GlassCardSurface(radius: style.controlRadius, selected: model.activeConversation?.id == conversation.id)
-            }
-            .simultaneousGesture(LongPressGesture().onEnded { _ in showMenu(.conversation(conversation)) })
-            .simultaneousGesture(DragGesture(minimumDistance: 22).onEnded {
-                let movement = $0.translation
-                guard abs(movement.width) > abs(movement.height) * 1.6 else { return }
-                withAnimation(reduceMotion ? nil : GlassTokens.motion) {
-                    if movement.width < -32 { revealed = conversation.id }
-                    else if movement.width > 32 { revealed = nil }
-                }
-            })
-            if revealed == conversation.id {
-                HStack(spacing: 8) {
-                    GlassButton(title: archiveTitle(conversation), symbol: "archivebox") { toggleArchive(conversation) }
-                    GlassButton(title: "Delete", symbol: "trash") { pendingDelete = .conversation(conversation) }
-                        .disabled(model.activeGeneration == conversation.id)
-                }
-                .frame(maxWidth: .infinity, alignment: .trailing)
             }
         }
     }
@@ -348,7 +332,6 @@ struct GlassDrawer: View {
     private func toggleArchive(_ conversation: Conversation) {
         var updated = model.conversations.first { $0.id == conversation.id } ?? conversation
         updated.archived.toggle()
-        revealed = nil
         model.update(updated)
     }
 
