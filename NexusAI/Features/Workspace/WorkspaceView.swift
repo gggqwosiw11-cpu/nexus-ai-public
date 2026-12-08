@@ -38,7 +38,7 @@ struct WorkspaceView: View {
     var body: some View {
         ZStack(alignment: .leading) {
             chatLayout
-                .blur(radius: showDrawer && !reduceTransparency ? 1.25 : 0)
+                .blur(radius: showDrawer && !reduceTransparency ? 0.6 : 0)
                 .accessibilityHidden(showDrawer || attachmentPanelDraft != nil)
                 .allowsHitTesting(!showDrawer && attachmentPanelDraft == nil)
             if !showDrawer && attachmentPanelDraft == nil {
