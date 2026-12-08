@@ -310,7 +310,12 @@ final class WorkspaceUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments += ["--ui-testing", "-AppleLanguages", "(en)"]
         app.launch()
-        app.buttons["openWorkspace"].tap()
+        XCTAssertTrue(app.staticTexts["Start a conversation"].waitForExistence(timeout: 12))
+        let open = app.buttons["openWorkspace"]
+        let drawer = app.descendants(matching: .any)["workspaceDrawer"].firstMatch
+        open.tap()
+        if !drawer.waitForExistence(timeout: 6), open.isHittable { open.tap() }
+        XCTAssertTrue(drawer.waitForExistence(timeout: 6))
         tapTrailingDrawerButton(app.buttons["newProject"], in: app)
         let name = app.textFields["editorName"]
         XCTAssertTrue(name.waitForExistence(timeout: 8), app.debugDescription)
