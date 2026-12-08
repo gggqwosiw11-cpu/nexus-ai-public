@@ -38,7 +38,7 @@ struct WorkspaceView: View {
             chatLayout
                 .accessibilityHidden(showDrawer || attachmentPanelDraft != nil)
                 .allowsHitTesting(!showDrawer && attachmentPanelDraft == nil)
-            if !showDrawer {
+            if !showDrawer && attachmentPanelDraft == nil {
                 Color.clear
                     .frame(width: 14)
                     .contentShape(Rectangle())
@@ -48,17 +48,32 @@ struct WorkspaceView: View {
                     .accessibilityHidden(true)
             }
             if showDrawer {
-                GlassDrawer(model: model, close: { toggleDrawer(false) }, settings: {
-                    toggleDrawer(false)
-                    sheet = .settings
-                })
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                GeometryReader { geometry in
+                    Button { toggleDrawer(false) } label: {
+                        Rectangle().fill(.black.opacity(0.28))
+                            .frame(width: geometry.size.width / 2)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                            .ignoresSafeArea(edges: .vertical)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Dismiss workspace")
+                    .accessibilityIdentifier("workspaceScrim")
+                }
+                .transition(reduceMotion ? .identity : .opacity)
+                GeometryReader { geometry in
+                    GlassDrawer(model: model, close: { toggleDrawer(false) }, settings: {
+                        toggleDrawer(false)
+                        sheet = .settings
+                    })
+                    .frame(width: geometry.size.width / 2)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityAddTraits(.isModal)
+                    .accessibilityAction(.escape) { toggleDrawer(false) }
+                    .accessibilityFocused($voiceOverFocus, equals: .drawer)
+                    .accessibilityIdentifier("workspaceDrawer")
+                    .onAppear { voiceOverFocus = .drawer }
+                }
                 .transition(reduceMotion ? .identity : .move(edge: .leading))
-                .accessibilityElement(children: .contain)
-                .accessibilityAddTraits(.isModal)
-                .accessibilityFocused($voiceOverFocus, equals: .drawer)
-                .accessibilityIdentifier("fullScreenWorkspace")
-                .onAppear { voiceOverFocus = .drawer }
             }
             if let draft = attachmentPanelDraft {
                 AttachmentOverlayView(
@@ -192,7 +207,7 @@ struct WorkspaceView: View {
 
     private func toggleDrawer(_ value: Bool) {
         composerFocused = false
-        withAnimation(reduceMotion ? nil : GlassTokens.motion) { showDrawer = value }
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.28)) { showDrawer = value }
         if !value { voiceOverFocus = .toolbar }
         if model.preferences.haptics { UISelectionFeedbackGenerator().selectionChanged() }
     }

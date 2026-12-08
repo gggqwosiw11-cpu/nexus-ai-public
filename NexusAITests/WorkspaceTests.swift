@@ -3,14 +3,18 @@ import UIKit
 @testable import NexusAI
 
 final class WorkspaceTests: XCTestCase {
-    func testCameraZoomPresetsUseWideLensScaleAndClampHardwareFactors() {
-        let ultraWide = CameraZoomRange(minimum: 1, maximum: 5, wideFactor: 2)
-        XCTAssertEqual(ultraWide.presets, [0.5, 1, 2])
+    func testCameraZoomSliderMapsAndClampsEachHardwareRange() {
+        let ultraWide = CameraZoomRange(minimum: 1, maximum: 16, wideFactor: 2)
+        XCTAssertTrue(ultraWide.canAdjust)
+        XCTAssertEqual(ultraWide.factor(at: 0) / ultraWide.wideFactor, 0.5)
+        XCTAssertEqual(ultraWide.factor(at: 0.5), 4, accuracy: 0.001)
+        XCTAssertEqual(ultraWide.position(for: 4), 0.5, accuracy: 0.001)
         XCTAssertEqual(ultraWide.clamp(0.7), 1)
-        XCTAssertEqual(ultraWide.clamp(9), 5)
-        XCTAssertEqual(ultraWide.clamp(4), 4)
-        XCTAssertEqual(CameraZoomRange(minimum: 1, maximum: 3, wideFactor: 1).presets, [1, 2, 3])
-        XCTAssertEqual(CameraZoomRange(minimum: 1, maximum: 1.8, wideFactor: 1).presets, [1])
+        XCTAssertEqual(ultraWide.factor(at: 2), 16)
+        XCTAssertEqual(ultraWide.position(for: 90), 1)
+        let front = CameraZoomRange(minimum: 1, maximum: 4, wideFactor: 1)
+        XCTAssertEqual(front.factor(at: 0.5), 2, accuracy: 0.001)
+        XCTAssertFalse(CameraZoomRange(minimum: 1, maximum: 1, wideFactor: 1).canAdjust)
     }
 
     @MainActor

@@ -72,6 +72,7 @@ jobs:
           xcodebuild test -project NexusAI.xcodeproj -scheme NexusAI -skipMacroValidation \
             -destination "platform=iOS Simulator,id=$compact_device" \
             -only-testing:NexusAIUITests/WorkspaceUITests/testScaleAndKeyboardKeepDraft \
+            -only-testing:NexusAIUITests/WorkspaceUITests/testWorkspaceDrawerSearchAndSettings \
             -resultBundlePath build/NexusAI-Compact.xcresult CODE_SIGN_IDENTITY=-
       - name: Upload compact test result
         if: always()

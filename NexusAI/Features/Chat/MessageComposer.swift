@@ -124,7 +124,7 @@ struct GlassComposer: View {
     }
 
     private func composerActions(includesModel: Bool) -> some View {
-        HStack(spacing: style.metric(7)) {
+        HStack(spacing: style.metric(4)) {
             attachmentPicker
             if includesModel { modelControl }
             Spacer(minLength: 0)
@@ -135,10 +135,10 @@ struct GlassComposer: View {
 
     private var modelControl: some View {
         Button(action: chooseModel) {
-            HStack(spacing: style.metric(6)) {
+            HStack(spacing: style.metric(4)) {
                 Image(systemName: "chevron.up.chevron.down").workspaceFont(.caption2, weight: .semibold)
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: style.metric(2)) {
+                VStack(alignment: .leading, spacing: 1) {
                     Text(model.draftProviderName).workspaceFont(.caption2, weight: .medium).foregroundStyle(style.secondary)
                     if model.officialDestination != nil { Text("Official App").lineLimit(1) }
                     else if let selected = model.model { Text(selected.name).lineLimit(2) }
@@ -146,9 +146,11 @@ struct GlassComposer: View {
                 }
                 .workspaceFont(.caption, weight: .semibold)
             }
-            .padding(.horizontal, style.metric(10))
-            .frame(minHeight: style.control)
-            .background { GlassCardSurface(radius: style.control / 2) }
+            .padding(.horizontal, style.metric(8))
+            .padding(.vertical, style.metric(2))
+            .frame(minHeight: style.metric(34))
+            .background { GlassCardSurface(radius: style.metric(17)) }
+            .frame(minWidth: 44, minHeight: 44)
             .contentShape(Capsule())
         }
         .buttonStyle(GlassPress())
@@ -158,8 +160,17 @@ struct GlassComposer: View {
     }
 
     private var attachmentPicker: some View {
-        GlassIconButton(symbol: "plus", label: "Attach images", action: openAttachments)
-            .disabled(model.images.count >= ImagePreparation.maximumCount || loadingPhotos)
+        Button(action: openAttachments) {
+            Image(systemName: "plus")
+                .font(.system(size: style.metric(14), weight: .semibold))
+                .frame(width: style.metric(34), height: style.metric(34))
+                .background { GlassSurface(material: .clear, radius: style.metric(17)) }
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(GlassPress())
+        .accessibilityLabel("Attach images")
+        .disabled(model.images.count >= ImagePreparation.maximumCount || loadingPhotos)
     }
 
     @ViewBuilder private var sendControl: some View {

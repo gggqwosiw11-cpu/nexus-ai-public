@@ -1,6 +1,23 @@
 import XCTest
 
 final class WorkspaceUITests: XCTestCase {
+    func testInstalledIconOnHomeScreen() throws {
+        let app = XCUIApplication()
+        app.launchArguments += ["--ui-testing", "-AppleLanguages", "(en)"]
+        app.launch()
+        XCUIDevice.shared.press(.home)
+        let home = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let icon = home.icons["Nexus AI"].firstMatch
+        for _ in 0..<3 {
+            if icon.waitForExistence(timeout: 2), icon.isHittable {
+                capture("21-home-screen-icon", in: home)
+                return
+            }
+            home.swipeLeft()
+        }
+        throw XCTSkip("The simulator Home Screen did not expose the installed app icon.")
+    }
+
     func testAttachmentMenuAndCustomPhotoPicker() throws {
         let app = XCUIApplication()
         app.launchArguments += ["--ui-testing", "--ui-testing-chat", "-AppleLanguages", "(en)"]
@@ -87,6 +104,7 @@ final class WorkspaceUITests: XCTestCase {
         if alert.waitForExistence(timeout: 3), alert.buttons["OK"].exists { alert.buttons["OK"].tap() }
         XCTAssertTrue(status.waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["Take photo"].isEnabled)
+        XCTAssertFalse(app.sliders["cameraZoomSlider"].exists)
         capture("18-nexus-camera-unavailable", in: app)
         app.buttons["Close camera"].tap()
         XCTAssertTrue(app.buttons["Attach images"].exists)
@@ -164,13 +182,13 @@ final class WorkspaceUITests: XCTestCase {
         slider.adjust(toNormalizedSliderPosition: 0.5)
         app.buttons["openWorkspace"].tap()
         XCTAssertTrue(app.textFields["historySearch"].waitForExistence(timeout: 4))
-        let drawer = app.descendants(matching: .any)["fullScreenWorkspace"].firstMatch
+        let drawer = app.descendants(matching: .any)["workspaceDrawer"].firstMatch
         XCTAssertTrue(drawer.exists)
         let window = app.windows.firstMatch.frame
-        XCTAssertEqual(drawer.frame.width, window.width, accuracy: 3)
+        XCTAssertEqual(drawer.frame.width, window.width / 2, accuracy: 3)
         XCTAssertGreaterThan(drawer.frame.height, window.height * 0.82)
         XCTAssertFalse(app.keyboards.firstMatch.exists)
-        capture("12-full-screen-workspace", in: app)
+        capture("12-half-width-workspace", in: app)
         app.buttons["workspaceSettings"].tap()
         XCTAssertTrue(app.sliders["interfaceScaleSlider"].waitForExistence(timeout: 5))
         capture("13-interface-scale-settings", in: app)
@@ -216,12 +234,27 @@ final class WorkspaceUITests: XCTestCase {
         let message = app.textFields["messageInput"].firstMatch
         let composer = message.exists ? message : app.textViews["messageInput"].firstMatch
         XCTAssertTrue(composer.exists)
+        XCTAssertGreaterThanOrEqual(app.buttons["Attach images"].frame.height, 44)
+        XCTAssertGreaterThanOrEqual(app.buttons["modelSelector"].frame.height, 44)
+        capture("20-compact-composer", in: app)
         composer.tap()
         composer.typeText("Draft")
         capture("02-keyboard", in: app)
         app.buttons["openWorkspace"].tap()
         XCTAssertTrue(app.textFields["historySearch"].waitForExistence(timeout: 4))
+        let drawer = app.descendants(matching: .any)["workspaceDrawer"].firstMatch
+        XCTAssertEqual(drawer.frame.width, app.windows.firstMatch.frame.width / 2, accuracy: 3)
         capture("03-drawer", in: app)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.45)).tap()
+        XCTAssertTrue(app.buttons["openWorkspace"].waitForExistence(timeout: 4))
+        app.buttons["openWorkspace"].tap()
+        XCTAssertTrue(drawer.waitForExistence(timeout: 4))
+        let close = app.buttons["Close workspace"]
+        close.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: drawer.coordinate(withNormalizedOffset: CGVector(dx: 0.10, dy: 0.05)))
+        XCTAssertTrue(app.buttons["openWorkspace"].waitForExistence(timeout: 4))
+        app.buttons["openWorkspace"].tap()
+        XCTAssertTrue(app.textFields["historySearch"].waitForExistence(timeout: 4))
         app.textFields["historySearch"].tap()
         app.textFields["historySearch"].typeText("nothing")
         let empty = app.staticTexts["historyEmpty"]
@@ -312,9 +345,9 @@ final class WorkspaceUITests: XCTestCase {
     }
 
     private func tapTrailingDrawerButton(_ button: XCUIElement, in app: XCUIApplication) {
-        let trailingRegion = app.windows.firstMatch.frame.width * 0.75
+        let drawer = app.descendants(matching: .any)["workspaceDrawer"].firstMatch
         let positioned = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            button.exists && button.isHittable && button.frame.midX > trailingRegion
+            drawer.exists && button.exists && button.isHittable && button.frame.midX > drawer.frame.midX
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [positioned], timeout: 5), .completed, app.debugDescription)
         button.tap()

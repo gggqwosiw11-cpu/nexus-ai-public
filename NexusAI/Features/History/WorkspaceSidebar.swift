@@ -6,6 +6,7 @@ struct GlassDrawer: View {
     let settings: () -> Void
     @Environment(\.workspaceStyle) private var style
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var textSize
     @FocusState private var searchFocused: Bool
     @State private var search = ""
     @State private var matches: [Conversation] = []
@@ -23,8 +24,6 @@ struct GlassDrawer: View {
     var body: some View {
         VStack(spacing: style.metric(10)) {
             header
-            actions
-            searchField
             history
             GlassDivider()
             GlassButton(title: "Settings", symbol: "gearshape") {
@@ -34,15 +33,12 @@ struct GlassDrawer: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("workspaceSettings")
         }
-        .padding(.horizontal, style.gutter)
+        .padding(.horizontal, style.metric(10))
         .padding(.vertical, style.metric(8))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
-            ZStack {
-                style.drawer
-                GlassBackground()
-                GlassSurface(material: .frosted, radius: 0)
-            }.ignoresSafeArea()
+            GlassSurface(material: .frosted, radius: 12)
+                .ignoresSafeArea(edges: .vertical)
         }
         .task(id: search) {
             guard !search.isEmpty else { matches = []; return }
@@ -70,13 +66,17 @@ struct GlassDrawer: View {
     }
 
     private var header: some View {
-        HStack(spacing: 10) {
-            NexusMark(size: 24).frame(width: 38, height: 38)
-                .background { GlassCardSurface(radius: 13) }
-            Text("Workspace")
-                .workspaceFont(.title2, weight: .semibold)
-                .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 4)
+        HStack(spacing: 4) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    NexusMark(size: 19).frame(width: 28, height: 28)
+                        .background { GlassCardSurface(radius: 9) }
+                        .accessibilityHidden(true)
+                    drawerTitle.fixedSize(horizontal: true, vertical: false)
+                }
+                drawerTitle
+            }
+            Spacer(minLength: 0)
             GlassIconButton(symbol: "xmark", label: "Close workspace", action: close)
         }
         .contentShape(Rectangle())
@@ -85,8 +85,16 @@ struct GlassDrawer: View {
         })
     }
 
+    private var drawerTitle: some View {
+        Text("Workspace")
+            .workspaceFont(.headline, weight: .semibold)
+            .accessibilityAddTraits(.isHeader)
+    }
+
     private var actions: some View {
-        HStack(spacing: 8) {
+        let layout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 5))
+            : AnyLayout(HStackLayout(spacing: 5))
+        return layout {
             Button {
                 model.newConversation(project: projectID)
                 close()
@@ -94,7 +102,8 @@ struct GlassDrawer: View {
                 Label("New conversation", systemImage: "square.and.pencil")
                     .workspaceFont(.subheadline, weight: .semibold)
                     .frame(maxWidth: .infinity, minHeight: style.control, alignment: .leading)
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
                     .foregroundStyle(style.background)
                     .background { GlassContour(radius: style.controlRadius).fill(style.text) }
                     .contentShape(GlassContour(radius: style.controlRadius))
@@ -123,6 +132,8 @@ struct GlassDrawer: View {
     private var history: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 5) {
+                actions
+                searchField.padding(.vertical, 4)
                 if search.isEmpty { projectsAndHistoryHeader }
                 ForEach(HistoryPeriod.allCases, id: \.self) { period in
                     let rows = visible.filter { HistoryPeriod.period(for: $0.modified) == period }

@@ -12,6 +12,7 @@ struct AttachmentCamera: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var camera = AttachmentCameraSession()
     @State private var visible = true
+    @State private var draggingZoom = false
 
     var body: some View {
         ZStack {
@@ -39,7 +40,7 @@ struct AttachmentCamera: View {
                     .workspaceFont(.footnote).padding(10)
                     .background(.black.opacity(0.82), in: RoundedRectangle(cornerRadius: 12))
                 }
-                if camera.photo == nil, camera.ready {
+                if camera.photo == nil, camera.ready, camera.availableZoom?.canAdjust == true {
                     zoomControls
                 }
                 controls
@@ -72,25 +73,23 @@ struct AttachmentCamera: View {
     }
 
     private var zoomControls: some View {
-        HStack(spacing: 4) {
-            ForEach(camera.zoomPresets, id: \.self) { preset in
-                let selected = abs(camera.zoom - preset) < 0.05
-                Button { camera.setZoom(preset) } label: {
-                    Text("\(Double(preset).formatted(.number.precision(.fractionLength(0...1))))×")
-                        .font(.subheadline.monospacedDigit().weight(.semibold))
-                        .foregroundStyle(selected ? .black : .white)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .background(selected ? Color.white : .clear, in: Capsule())
-                }
-                .buttonStyle(GlassPress())
-                .accessibilityAddTraits(selected ? .isSelected : [])
-            }
+        let value = "\(Double(camera.zoom).formatted(.number.precision(.fractionLength(1))))×"
+        return HStack(spacing: 10) {
+            Slider(value: Binding(get: { camera.zoomPosition }, set: {
+                camera.setZoom($0, continuous: draggingZoom)
+            }), onEditingChanged: { draggingZoom = $0 })
+            .tint(.white)
+            .accessibilityLabel("Camera zoom")
+            .accessibilityValue(Text(value))
+            .accessibilityIdentifier("cameraZoomSlider")
+            Text(value).font(.subheadline.monospacedDigit().weight(.semibold))
+                .frame(minWidth: 46, alignment: .trailing)
+                .accessibilityHidden(true)
         }
-        .padding(4)
+        .padding(.horizontal, 12)
+        .frame(minHeight: 44)
+        .frame(maxWidth: 256)
         .background { GlassSurface(material: .frosted, radius: 26) }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Camera zoom")
-        .accessibilityValue(Text("\(Double(camera.zoom).formatted(.number.precision(.fractionLength(0...1))))×"))
         .disabled(camera.capturing)
     }
 
@@ -173,7 +172,7 @@ private final class AttachmentCameraSession: NSObject, ObservableObject, AVCaptu
     @Published private(set) var canSwitch = false
     @Published private(set) var hasFlash = false
     @Published private(set) var canRetry = false
-    @Published private(set) var zoomPresets: [CGFloat] = []
+    @Published private(set) var availableZoom: CameraZoomRange?
     @Published private(set) var zoom: CGFloat = 1
     @Published var flash = false
     @Published var photo: StagedImage?
@@ -182,6 +181,8 @@ private final class AttachmentCameraSession: NSObject, ObservableObject, AVCaptu
     private let output = AVCapturePhotoOutput()
     private var input: AVCaptureDeviceInput?
     private var pendingPhoto: Result<StagedImage, Error>?
+    private var pendingZoom: (position: Double, ramped: Bool)?
+    private var zoomUpdate: Task<Void, Never>?
 
     func start() {
         message = nil
@@ -205,6 +206,7 @@ private final class AttachmentCameraSession: NSObject, ObservableObject, AVCaptu
 
     func stop() {
         ready = false
+        discardZoom()
         queue.async { if self.session.isRunning { self.session.stopRunning() } }
     }
 
@@ -216,11 +218,13 @@ private final class AttachmentCameraSession: NSObject, ObservableObject, AVCaptu
 
     func interrupted() {
         ready = false
+        discardZoom()
         message = "Camera paused. It will resume when available."
     }
 
     func runtimeError() {
         ready = false
+        discardZoom()
         canRetry = true
         message = "Camera stopped. Choose Restart camera to try again."
     }
@@ -228,6 +232,7 @@ private final class AttachmentCameraSession: NSObject, ObservableObject, AVCaptu
     func switchCamera() {
         guard !capturing else { return }
         ready = false
+        discardZoom()
         flash = false
         queue.async {
             guard let input = self.input,
@@ -241,17 +246,38 @@ private final class AttachmentCameraSession: NSObject, ObservableObject, AVCaptu
         }
     }
 
-    func setZoom(_ displayed: CGFloat) {
-        changeZoom(ramped: true) { _, range in displayed * range.wideFactor }
+    var zoomPosition: Double {
+        guard let range = availableZoom else { return 0 }
+        return range.position(for: zoom * range.wideFactor)
+    }
+
+    func setZoom(_ position: Double, continuous: Bool) {
+        guard ready, !capturing, position.isFinite, let range = availableZoom, range.canAdjust else { return }
+        let factor = range.factor(at: position)
+        zoom = factor / range.wideFactor
+        pendingZoom = (range.position(for: factor), !continuous)
+        guard zoomUpdate == nil else { return }
+        zoomUpdate = Task { @MainActor [weak self] in
+            do { try await Task.sleep(nanoseconds: 33_000_000) } catch { return }
+            self?.flushZoom()
+        }
     }
 
     func pinchZoom(_ scale: CGFloat) {
-        guard scale.isFinite, scale > 0 else { return }
-        changeZoom(ramped: false) { device, _ in device.videoZoomFactor * scale }
+        guard scale.isFinite, scale > 0, let range = availableZoom else { return }
+        setZoom(range.position(for: zoom * range.wideFactor * scale), continuous: true)
     }
 
-    private func changeZoom(ramped: Bool, target: @escaping (AVCaptureDevice, CameraZoomRange) -> CGFloat) {
-        guard ready, !capturing else { return }
+    private func discardZoom() {
+        zoomUpdate?.cancel()
+        zoomUpdate = nil
+        pendingZoom = nil
+    }
+
+    private func flushZoom() {
+        let request = pendingZoom
+        discardZoom()
+        guard let request, ready else { return }
         queue.async {
             guard let device = self.input?.device, self.session.isRunning else { return }
             do {
@@ -259,21 +285,20 @@ private final class AttachmentCameraSession: NSObject, ObservableObject, AVCaptu
                 defer { device.unlockForConfiguration() }
                 if device.isRampingVideoZoom { device.cancelVideoZoomRamp() }
                 let range = self.zoomRange(device)
-                let factor = range.clamp(target(device, range))
-                if ramped { device.ramp(toVideoZoomFactor: factor, withRate: 6) }
+                let factor = range.factor(at: request.position)
+                if request.ramped { device.ramp(toVideoZoomFactor: factor, withRate: 6) }
                 else { device.videoZoomFactor = factor }
-                DispatchQueue.main.async {
-                    self.zoom = factor / range.wideFactor
-                    self.zoomPresets = range.presets
-                }
             } catch {
-                self.fail("Couldn’t change the camera zoom.")
+                self.publishStatus()
+                DispatchQueue.main.async { self.message = "Couldn’t change the camera zoom." }
             }
         }
     }
 
     func capture() {
         guard ready, !capturing else { return }
+        if let position = pendingZoom?.position { pendingZoom = (position, false) }
+        flushZoom()
         capturing = true
         message = nil
         let flash = flash
@@ -378,7 +403,7 @@ private final class AttachmentCameraSession: NSObject, ObservableObject, AVCaptu
             self.ready = running
             self.canSwitch = switchable
             self.hasFlash = flashAvailable
-            self.zoomPresets = range?.presets ?? []
+            self.availableZoom = range
             self.zoom = factor / (range?.wideFactor ?? 1)
             self.canRetry = !running
             self.message = running ? nil : "Couldn’t start the camera."
@@ -401,11 +426,17 @@ struct CameraZoomRange {
     let maximum: CGFloat
     let wideFactor: CGFloat
 
-    var presets: [CGFloat] {
-        [0.5, 1, 2, 3].filter { preset in
-            let factor = preset * wideFactor
-            return factor >= minimum - 0.001 && factor <= maximum + 0.001
-        }
+    var canAdjust: Bool { maximum > minimum }
+
+    func factor(at position: Double) -> CGFloat {
+        guard canAdjust else { return minimum }
+        let normalized = min(1, max(0, position))
+        return clamp(minimum * CGFloat(pow(Double(maximum / minimum), normalized)))
+    }
+
+    func position(for factor: CGFloat) -> Double {
+        guard canAdjust else { return 0 }
+        return log(Double(clamp(factor) / minimum)) / log(Double(maximum / minimum))
     }
 
     func clamp(_ factor: CGFloat) -> CGFloat { min(maximum, max(minimum, factor)) }
