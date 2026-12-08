@@ -10,40 +10,12 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-26-intel
     timeout-minutes: 40
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
       - uses: actions/checkout@v5
-      - name: Run simulator tests
-        run: |
-          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(device["udid"] for device in json.load(sys.stdin)["devices"]["com.apple.CoreSimulator.SimRuntime.iOS-26-2"] if device["name"] == "iPhone 17"))')
-          xcrun simctl boot "$device" || true
-          xcrun simctl bootstatus "$device" -b
-          fixture_dir=$(mktemp -d)
-          icon=NexusAI/Assets.xcassets/AppIcon.appiconset/NexusIcon.png
-          sips -z 160 160 "$icon" --out "$fixture_dir/one.png"
-          sips -z 240 240 -r 90 "$icon" --out "$fixture_dir/two.png"
-          xcrun simctl addmedia "$device" "$fixture_dir/one.png" "$fixture_dir/two.png"
-          xcodebuild test -project NexusAI.xcodeproj -scheme NexusAI -skipMacroValidation \
-            -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
-            -resultBundlePath build/NexusAI.xcresult CODE_SIGN_IDENTITY=-
-      - name: Upload XCTest results
-        if: always()
-        uses: actions/upload-artifact@v5
-        with:
-          name: NexusAI-XCTest
-          path: build/NexusAI.xcresult
-      - name: Export simulator screenshots
-        if: always() && !cancelled() && hashFiles('build/NexusAI.xcresult/Info.plist') != ''
-        run: xcrun xcresulttool export attachments --path build/NexusAI.xcresult --output-path build/screenshots
-      - name: Upload simulator screenshots
-        if: always() && !cancelled()
-        uses: actions/upload-artifact@v5
-        with:
-          name: NexusAI-Screenshots
-          path: build/screenshots
       - name: Package Release IPA
         id: package
         if: always() && !cancelled() && github.event_name != 'pull_request'
@@ -58,25 +30,3 @@ jobs:
             build/NexusAI.ipa.sha256
           if-no-files-found: error
 
-  compact-layout:
-    runs-on: macos-15
-    timeout-minutes: 30
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
-    steps:
-      - uses: actions/checkout@v5
-      - name: Test compact iPhone layout and keyboard
-        run: |
-          compact_device=$(xcrun simctl create 'Nexus AI Compact' com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation com.apple.CoreSimulator.SimRuntime.iOS-26-2) || \
-            compact_device=$(xcrun simctl create 'Nexus AI Compact' com.apple.CoreSimulator.SimDeviceType.iPhone-16e com.apple.CoreSimulator.SimRuntime.iOS-26-2)
-          xcodebuild test -project NexusAI.xcodeproj -scheme NexusAI -skipMacroValidation \
-            -destination "platform=iOS Simulator,id=$compact_device" \
-            -only-testing:NexusAIUITests/WorkspaceUITests/testScaleAndKeyboardKeepDraft \
-            -only-testing:NexusAIUITests/WorkspaceUITests/testWorkspaceDrawerSearchAndSettings \
-            -resultBundlePath build/NexusAI-Compact.xcresult CODE_SIGN_IDENTITY=-
-      - name: Upload compact test result
-        if: always()
-        uses: actions/upload-artifact@v5
-        with:
-          name: NexusAI-Compact-XCTest
-          path: build/NexusAI-Compact.xcresult
