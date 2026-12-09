@@ -11,6 +11,7 @@ final class WorkspaceTests: XCTestCase {
         let adapter = PhotoRetryProvider()
         let model = try WorkspaceModel(repository: repository, credentials: FixtureCredentials(), providers: [adapter])
         await model.connect(.openAI)
+        XCTAssertEqual(model.model?.vision, false)
         let preset = SystemPromptPreset(name: "Fixture", prompt: "Describe the photo.")
         model.saveSystemPromptPresets([preset])
         model.setSystemPromptPreset(preset.id)
@@ -25,23 +26,39 @@ final class WorkspaceTests: XCTestCase {
         let responseID = try XCTUnwrap(model.retryablePhotoReply)
         XCTAssertEqual(model.messages.first?.attachments, [photo.attachment])
         XCTAssertEqual(model.messages.last?.text, "Partial")
+        XCTAssertEqual(model.messages.last?.generationError, ProviderError.incompatibleImages.errorDescription)
+        let failed = try repository.messages(in: conversation.id)
+        XCTAssertEqual(failed.last?.generationError, ProviderError.incompatibleImages.errorDescription)
+        XCTAssertEqual(try Data(contentsOf: repository.url(for: photo.attachment)), photo.data)
+        model.selectModel(provider: .openAI, id: "vision-fixture")
+        XCTAssertEqual(model.retryablePhotoReply, responseID)
         model.send(retryingPhotoReply: responseID)
         for _ in 0..<100 where model.activeGeneration != nil { await Task.yield() }
         let saved = try repository.messages(in: conversation.id)
         XCTAssertEqual(saved.count, 2)
         XCTAssertEqual(saved.last?.text, "Success")
         XCTAssertEqual(saved.last?.id, responseID)
+        XCTAssertEqual(saved.first?.model, "unknown-fixture")
+        XCTAssertEqual(saved.last?.model, "vision-fixture")
+        XCTAssertNil(saved.last?.generationError)
         XCTAssertEqual(adapter.requests.map(\.instructions), [preset.prompt, preset.prompt])
+        XCTAssertEqual(adapter.requests.map(\.model.id), ["unknown-fixture", "vision-fixture"])
         XCTAssertEqual(adapter.requests.compactMap { $0.turns.last?.images }, [[photo.data], [photo.data]])
         XCTAssertTrue(model.images.isEmpty)
+        model.draft = "A text follow-up"
+        model.selectModel(provider: .openAI, id: "unknown-fixture")
+        model.send()
+        for _ in 0..<100 where model.activeGeneration != nil { await Task.yield() }
+        XCTAssertEqual(adapter.requests.last?.turns.first?.images, [photo.data])
+        XCTAssertEqual(adapter.requests.last?.turns.last?.images, [])
         model.newConversation()
         XCTAssertNil(model.conversationSettings.systemPromptPresetID)
         model.acceptCameraPhoto(photo, session: session, autoSend: true)
         XCTAssertTrue(model.images.isEmpty)
         model.acceptCameraPhoto(photo, session: model.draftSessionID, autoSend: false)
         XCTAssertEqual(model.images.map(\.id), [photo.id])
-        XCTAssertEqual(adapter.requests.count, 2)
-        model.open(conversation)
+        XCTAssertEqual(adapter.requests.count, 3)
+        model.open(try XCTUnwrap(model.conversations.first { $0.id == conversation.id }))
         let restored = try WorkspaceModel(repository: repository, credentials: FixtureCredentials(), providers: [adapter])
         XCTAssertEqual(restored.conversationSettings.systemPromptPresetID, preset.id)
         XCTAssertEqual(restored.preferences.customSystemPrompts, [preset])
@@ -63,7 +80,7 @@ final class WorkspaceTests: XCTestCase {
     }
 
     @MainActor
-    func testCanStageAnImageWithoutVisionButCannotSendIt() async throws {
+    func testCanStageAndSendAnImageWithoutVisionMetadata() async throws {
         let path = freshDirectory()
         defer { try? FileManager.default.removeItem(at: path) }
         let repository = try WorkspaceRepository(directory: path, inMemory: true)
@@ -74,18 +91,19 @@ final class WorkspaceTests: XCTestCase {
         let photo = try ImagePreparation.prepare(sample, name: "Sample")
         model.addImage(photo)
         XCTAssertEqual(model.images.map(\.attachment), [photo.attachment])
+        XCTAssertFalse(model.canSend)
 
         await model.connect(.openAI)
         model.selectModel(provider: .openAI, id: "fixture")
         XCTAssertEqual(model.model?.vision, false)
         model.draft = "Hello"
         XCTAssertEqual(model.images.map(\.attachment), [photo.attachment])
-        XCTAssertFalse(model.canSend)
+        XCTAssertTrue(model.canSend)
         model.removeImage(photo.id)
         XCTAssertTrue(model.canSend)
         model.addImage(photo)
         XCTAssertEqual(model.images.map(\.attachment), [photo.attachment])
-        XCTAssertFalse(model.canSend)
+        XCTAssertTrue(model.canSend)
     }
 
     @MainActor
@@ -230,7 +248,10 @@ private final class PhotoRetryProvider: AIProvider {
     private(set) var requests: [ChatRequest] = []
 
     func availableModels(_ key: String) async throws -> [AIModel] {
-        [AIModel(provider: id, id: "vision-fixture", name: "Vision", summary: "", vision: true)]
+        [
+            AIModel(provider: id, id: "unknown-fixture", name: "Unknown", summary: "", vision: false),
+            AIModel(provider: id, id: "vision-fixture", name: "Vision", summary: "", vision: true)
+        ]
     }
 
     func sendMessage(_ request: ChatRequest, key: String, emit: (GenerationEvent) -> Void) async throws {
@@ -241,7 +262,7 @@ private final class PhotoRetryProvider: AIProvider {
         requests.append(request)
         if requests.count == 1 {
             emit(.text("Partial"))
-            throw ProviderError.interrupted
+            throw ProviderError.incompatibleImages
         }
         emit(.text("Success"))
         emit(.completed)

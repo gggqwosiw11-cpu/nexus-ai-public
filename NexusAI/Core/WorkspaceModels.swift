@@ -76,6 +76,7 @@ struct Message: Codable, Identifiable, Equatable {
     var date = Date()
     var attachments: [Attachment] = []
     var status: GenerationStatus = .complete
+    var generationError: String? = nil
     var provider: ProviderID? = nil
     var model: String? = nil
     var metadata: [String: String] = [:]

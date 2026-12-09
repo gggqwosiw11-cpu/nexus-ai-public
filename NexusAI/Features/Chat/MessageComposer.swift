@@ -94,12 +94,6 @@ struct GlassComposer: View {
             if !model.images.isEmpty && model.officialDestination != nil {
                 Text("Attached images stay in Nexus AI.")
                     .workspaceFont(.caption2).foregroundStyle(style.secondary).padding(.horizontal, 12).padding(.top, 8)
-            } else if !model.images.isEmpty && model.model?.vision != true {
-                Text("Choose a model with Vision to send these images.")
-                    .workspaceFont(.caption2).foregroundStyle(style.secondary).padding(.horizontal, 12).padding(.top, 8)
-            } else if model.omitsHistoricalImages {
-                Text("Earlier images will be omitted for this model.")
-                    .workspaceFont(.caption2).foregroundStyle(style.secondary).padding(.horizontal, 12).padding(.top, 8)
             }
             TextField("Message", text: $model.draft, prompt: Text("Message").foregroundColor(style.secondary), axis: .vertical)
                 .textFieldStyle(.plain)
@@ -238,7 +232,8 @@ struct GlassComposer: View {
                     ZStack(alignment: .topTrailing) {
                         Button { selectedImage = image } label: {
                             if let photo = UIImage(data: image.data) {
-                                Image(uiImage: photo).resizable().scaledToFill().frame(width: 82, height: 66).clipped()
+                                Image(uiImage: photo).resizable().scaledToFit().frame(width: 82, height: 66)
+                                    .background(style.elevated)
                                     .clipShape(RoundedRectangle(cornerRadius: 8))
                             }
                         }

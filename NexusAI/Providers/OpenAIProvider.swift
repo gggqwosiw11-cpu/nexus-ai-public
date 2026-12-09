@@ -30,6 +30,9 @@ struct OpenAIProvider: AIProvider {
             return
         }
         let response = try await transport.json(makeRequest(request, key: key, streaming: false))
+        if let error = response["error"] as? JSONObject {
+            throw ProviderError.fromPayload(error, fallback: .interrupted)
+        }
         emitMetadata(response, emit: emit)
         let output = (response["output"] as? [JSONObject] ?? [])
             .flatMap { $0["content"] as? [JSONObject] ?? [] }
@@ -77,11 +80,7 @@ struct OpenAIProvider: AIProvider {
                 planDiagnostics?.sawError(code)
                 planDiagnostics?.advance(.terminalEvent)
                 if planUsage { throw ChatGPTPlanError.responses(status: nil, code: code, requestID: data["request_id"] as? String) }
-                switch code {
-                case "rate_limit_exceeded", "insufficient_quota": throw ProviderError.rateLimited
-                case "server_error": throw ProviderError.unavailable
-                default: throw ProviderError.interrupted
-                }
+                throw ProviderError.fromPayload(error ?? data, fallback: .interrupted)
             default: break
             }
             return false

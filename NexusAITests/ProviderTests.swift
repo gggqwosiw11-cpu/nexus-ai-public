@@ -87,26 +87,45 @@ final class ProviderTests: XCTestCase {
         let anthropic = AnthropicProvider(transport: transport)
         let gemini = GeminiProvider(transport: transport)
         let key = "test-key-not-a-secret"
-        let openAIRequest = try openAI.makeRequest(request(.openAI), key: key, streaming: true)
-        let anthropicRequest = try anthropic.makeRequest(request(.anthropic), key: key, streaming: true)
-        let geminiRequest = try gemini.makeRequest(request(.gemini), key: key, streaming: true)
-        XCTAssertEqual(openAIRequest.value(forHTTPHeaderField: "Authorization"), "Bearer " + key)
-        XCTAssertEqual(anthropicRequest.value(forHTTPHeaderField: "x-api-key"), key)
-        XCTAssertEqual(geminiRequest.value(forHTTPHeaderField: "x-goog-api-key"), key)
-        XCTAssertEqual(geminiRequest.url?.query, "alt=sse")
-        for request in [openAIRequest, anthropicRequest, geminiRequest] {
-            let body = try XCTUnwrap(request.httpBody)
-            let json = String(decoding: body, as: UTF8.self)
-            XCTAssertTrue(json.contains("aGVsbG8="))
-            XCTAssertFalse(json.contains(key))
-            XCTAssertFalse(request.url?.absoluteString.contains(key) ?? true)
+        for streaming in [false, true] {
+            let openAIRequest = try openAI.makeRequest(request(.openAI), key: key, streaming: streaming)
+            let anthropicRequest = try anthropic.makeRequest(request(.anthropic), key: key, streaming: streaming)
+            let geminiRequest = try gemini.makeRequest(request(.gemini), key: key, streaming: streaming)
+            XCTAssertEqual(openAIRequest.value(forHTTPHeaderField: "Authorization"), "Bearer " + key)
+            XCTAssertEqual(anthropicRequest.value(forHTTPHeaderField: "x-api-key"), key)
+            XCTAssertEqual(geminiRequest.value(forHTTPHeaderField: "x-goog-api-key"), key)
+            XCTAssertEqual(geminiRequest.url?.query, streaming ? "alt=sse" : nil)
+            for request in [openAIRequest, anthropicRequest, geminiRequest] {
+                let body = try XCTUnwrap(request.httpBody)
+                XCTAssertFalse(String(decoding: body, as: UTF8.self).contains(key))
+                XCTAssertFalse(request.url?.absoluteString.contains(key) ?? true)
+            }
+            let body = try decode(XCTUnwrap(openAIRequest.httpBody))
+            XCTAssertEqual(body["store"] as? Bool, false)
+            XCTAssertEqual(body["stream"] as? Bool, streaming)
+            XCTAssertEqual(body["max_output_tokens"] as? Int, 512)
+            let history = try XCTUnwrap(body["input"] as? [JSONObject])
+            XCTAssertEqual(history.first?["role"] as? String, "assistant")
+            XCTAssertEqual(history.first?["content"] as? String, "Earlier response")
+            let openAIImage = (history.last?["content"] as? [JSONObject])?.last
+            XCTAssertEqual(openAIImage?["type"] as? String, "input_image")
+            XCTAssertEqual(openAIImage?["image_url"] as? String, "data:image/jpeg;base64,aGVsbG8=")
+
+            let anthropicBody = try decode(XCTUnwrap(anthropicRequest.httpBody))
+            let anthropicTurn = (anthropicBody["messages"] as? [JSONObject])?.last
+            let anthropicImage = (anthropicTurn?["content"] as? [JSONObject])?.first
+            let source = anthropicImage?["source"] as? JSONObject
+            XCTAssertEqual(anthropicImage?["type"] as? String, "image")
+            XCTAssertEqual(source?["type"] as? String, "base64")
+            XCTAssertEqual(source?["media_type"] as? String, "image/jpeg")
+            XCTAssertEqual(source?["data"] as? String, "aGVsbG8=")
+
+            let geminiBody = try decode(XCTUnwrap(geminiRequest.httpBody))
+            let geminiTurn = (geminiBody["contents"] as? [JSONObject])?.last
+            let geminiImage = (geminiTurn?["parts"] as? [JSONObject])?.last?["inlineData"] as? JSONObject
+            XCTAssertEqual(geminiImage?["mimeType"] as? String, "image/jpeg")
+            XCTAssertEqual(geminiImage?["data"] as? String, "aGVsbG8=")
         }
-        let body = try decode(XCTUnwrap(openAIRequest.httpBody))
-        XCTAssertEqual(body["store"] as? Bool, false)
-        XCTAssertEqual(body["max_output_tokens"] as? Int, 512)
-        let history = try XCTUnwrap(body["input"] as? [JSONObject])
-        XCTAssertEqual(history.first?["role"] as? String, "assistant")
-        XCTAssertEqual(history.first?["content"] as? String, "Earlier response")
     }
 
     @MainActor
@@ -168,7 +187,7 @@ final class ProviderTests: XCTestCase {
 
     private func request(_ provider: ProviderID) -> ChatRequest {
         ChatRequest(
-            model: AIModel(provider: provider, id: "model-test", name: "Test", summary: "", vision: true),
+            model: AIModel(provider: provider, id: "model-test", name: "Test", summary: "", vision: false),
             instructions: "Be helpful.",
             turns: [
                 .init(role: .assistant, text: "Earlier response", images: []),

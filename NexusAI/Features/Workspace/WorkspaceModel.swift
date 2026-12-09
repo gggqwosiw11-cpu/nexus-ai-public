@@ -109,19 +109,20 @@ final class WorkspaceModel: ObservableObject {
     var canUseChatGPTPlan: Bool { chatGPTConnection == .connected && chatGPTProvider != nil }
     var hasChatGPTSession: Bool { chatGPT?.registration?.grant != nil }
     var canSend: Bool {
+        let hasText = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         if officialDestination != nil {
-            return generation == nil && activeConversation?.pendingHandoff == nil && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            return generation == nil && activeConversation?.pendingHandoff == nil && hasText
         }
+        return canRequestGeneration && (hasText || !images.isEmpty)
+    }
+
+    private var canRequestGeneration: Bool {
+        guard generation == nil, model != nil else { return false }
         if case .custom = draftHybridRoute {
-            return generation == nil && draftCustomProvider?.enabled == true && draftCustomProvider?.credentialID != nil &&
-                model != nil && (images.isEmpty || model?.vision == true) && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !images.isEmpty)
+            return draftCustomProvider?.enabled == true && draftCustomProvider?.credentialID != nil
         }
         let configured = usesChatGPTPlan ? canUseChatGPTPlan : connectedKeys.contains(draftProvider)
-        return generation == nil && configured && !billingMismatch && model != nil && (images.isEmpty || model?.vision == true) &&
-            (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !images.isEmpty)
-    }
-    var omitsHistoricalImages: Bool {
-        model?.vision == false && messages.contains { !$0.attachments.isEmpty }
+        return configured && !billingMismatch
     }
 
     func report(_ error: Error) {
@@ -314,7 +315,7 @@ final class WorkspaceModel: ObservableObject {
         addImage(photo)
         guard autoSend else { return }
         guard officialDestination == nil else {
-            errorMessage = "Photo kept in the composer. Choose an API model with Vision to send it."
+            errorMessage = "Photo kept in the composer. Choose an API model to attempt sending it."
             return
         }
         guard generation == nil else {
@@ -461,12 +462,11 @@ final class WorkspaceModel: ObservableObject {
     func checkpoint() { flushPartial?() }
 
     var retryablePhotoReply: UUID? {
-        guard generation == nil, messages.count >= 2, let reply = messages.last,
-              reply.role == .assistant, reply.status == .failed || reply.status == .stopped,
-              reply.provider == draftProvider, reply.model == draftModel,
-              reply.hybridRoute == draftHybridRoute,
-              (reply.openAIBilling ?? .apiKey) == draftOpenAIBilling,
-              !messages[messages.count - 2].attachments.isEmpty else { return nil }
+        guard canRequestGeneration, messages.count >= 2, let reply = messages.last, reply.role == .assistant,
+              reply.status == .failed || reply.status == .stopped || reply.status == .interrupted else { return nil }
+        guard reply.openAIBilling != .chatGPTPlan || usesChatGPTPlan else { return nil }
+        let user = messages[messages.count - 2]
+        guard user.role == .user, !user.attachments.isEmpty else { return nil }
         return reply.id
     }
 
@@ -493,20 +493,29 @@ final class WorkspaceModel: ObservableObject {
             }
             if !plan && key == nil { throw CredentialError.missing }
             if retryID != nil, let conversation = activeConversation, var assistant = messages.last {
-                guard model.vision else { throw ProviderError.incompatibleImages }
                 let user = messages[messages.count - 2]
                 let staged = try user.attachments.map {
                     StagedImage(attachment: $0, data: try Data(contentsOf: repository.url(for: $0)))
                 }
                 let request = try buildRequest(model: model, conversation: conversation, input: user.text,
                                                history: Array(messages.dropLast(2)), staged: staged)
+                if assistant.provider != conversation.provider || assistant.model != conversation.model ||
+                    assistant.hybridRoute != conversation.hybridRoute || assistant.openAIBilling != conversation.openAIBilling {
+                    assistant.text = ""
+                }
+                assistant.provider = conversation.provider
+                assistant.model = conversation.model
+                assistant.hybridRoute = conversation.hybridRoute
+                assistant.providerName = conversation.providerName
+                assistant.openAIBilling = conversation.openAIBilling
                 assistant.status = .generating
+                assistant.generationError = nil
+                assistant.metadata = [:]
                 try repository.saveMessage(assistant, in: conversation.id)
                 messages[messages.count - 1] = assistant
                 beginGeneration(adapter, key: key, plan: plan, request: request, conversation: conversation, assistant: assistant)
                 return
             }
-            guard images.isEmpty || model.vision else { throw ProviderError.incompatibleImages }
             let input = draft.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !input.isEmpty || !images.isEmpty else { return }
             var conversation = activeConversation ?? Conversation(
@@ -607,13 +616,16 @@ final class WorkspaceModel: ObservableObject {
             if result.status == .generating { throw ProviderError.interrupted }
         } catch is CancellationError {
             result.status = storageError == nil ? .stopped : .failed
+            if storageError != nil { result.generationError = "Could not save this response." }
         } catch {
             result.status = .failed
+            result.generationError = (error as? ProviderError)?.errorDescription
+                ?? (error as? OpenAIStreamError)?.errorDescription
+                ?? "The provider could not complete this request."
             if plan {
                 handleChatGPTError(error)
                 planErrorDiagnostics = planDiagnostics?.summary
             }
-            else { report(error) }
         }
         if let storageError { report(storageError) }
         response.update(result.text)
@@ -633,26 +645,23 @@ final class WorkspaceModel: ObservableObject {
             conversation.settings.instructions
         ]
         var turns: [ChatRequest.Turn] = []
-        var imageBytes = 0
+        var imageBytes = staged.reduce(0) { $0 + $1.data.count }
+        guard imageBytes <= ImagePreparation.maximumRequestImages else { throw WorkspaceError.fileTooLarge }
         for message in history {
             if message.role == .system {
                 instructions.append(message.text)
                 continue
             }
             var attachments: [Data] = []
-            if model.vision {
-                for attachment in message.attachments {
-                    imageBytes += attachment.bytes
-                    guard imageBytes <= ImagePreparation.maximumRequestImages else { throw WorkspaceError.fileTooLarge }
-                    attachments.append(try Data(contentsOf: repository.url(for: attachment)))
-                }
+            for attachment in message.attachments {
+                imageBytes += attachment.bytes
+                guard imageBytes <= ImagePreparation.maximumRequestImages else { throw WorkspaceError.fileTooLarge }
+                attachments.append(try Data(contentsOf: repository.url(for: attachment)))
             }
             if !message.text.isEmpty || !attachments.isEmpty {
                 turns.append(.init(role: message.role, text: message.text, images: attachments))
             }
         }
-        imageBytes += staged.reduce(0) { $0 + $1.data.count }
-        guard imageBytes <= ImagePreparation.maximumRequestImages else { throw WorkspaceError.fileTooLarge }
         turns.append(.init(role: .user, text: input, images: staged.map(\.data)))
         return ChatRequest(
             model: model,

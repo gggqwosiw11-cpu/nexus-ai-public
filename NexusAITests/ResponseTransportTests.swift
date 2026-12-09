@@ -58,6 +58,33 @@ final class ResponseTransportTests: XCTestCase {
     }
 
     @MainActor
+    func testNativeImageRejectionIsClassifiedWithoutExposingProviderBody() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [ResponseFixtureProtocol.self]
+        let adapter = HTTPProviderTransport(session: URLSession(configuration: configuration))
+        let cases: [(String, ProviderError)] = [
+            ("image-rejected", .incompatibleImages),
+            ("payload-rejected", .rejected(415))
+        ]
+        for (path, expected) in cases {
+            do {
+                _ = try await adapter.json(request(path))
+                XCTFail("Rejected JSON was accepted")
+            } catch {
+                XCTAssertEqual(error as? ProviderError, expected)
+                XCTAssertFalse(error.localizedDescription.contains("private payload"))
+            }
+            do {
+                try await adapter.events(request(path)) { _ in XCTFail("Rejected event was emitted"); return true }
+                XCTFail("Rejected stream was accepted")
+            } catch {
+                XCTAssertEqual(error as? ProviderError, expected)
+                XCTAssertFalse(error.localizedDescription.contains("private payload"))
+            }
+        }
+    }
+
+    @MainActor
     func testNativeOpenAINonStreamingDecodesHeaderlessResponse() async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [ResponseFixtureProtocol.self]
@@ -106,7 +133,15 @@ private final class ResponseFixtureProtocol: URLProtocol {
         let delta = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Hi\"}\r\n\r\n"
         let completed = "data: {\"type\":\"response.completed\"}\n\n"
         let body: String
+        let status: Int
         switch path {
+        case "image-rejected": status = 400
+        case "payload-rejected": status = 415
+        default: status = 200
+        }
+        switch path {
+        case "image-rejected": body = #"{"error":{"code":"image_input_not_supported","message":"private payload"}}"#
+        case "payload-rejected": body = #"{"error":{"type":"invalid_request_error","message":"private payload"}}"#
         case "responses": body = #"{"status":"completed","output":[{"content":[{"type":"output_text","text":"Hello"}]}]}"#
         case "pending": return
         case "mixed-header":
@@ -120,7 +155,7 @@ private final class ResponseFixtureProtocol: URLProtocol {
         case "interrupted": body = delta
         default: body = "\u{FEFF}: keepalive\r\n\r\n" + delta + completed
         }
-        guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers) else { return }
+        guard let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers) else { return }
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         let bytes = Array(body.utf8)
         for index in stride(from: 0, to: bytes.count, by: 7) {

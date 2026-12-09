@@ -2,7 +2,7 @@ import Foundation
 
 enum ProviderError: LocalizedError, Equatable {
     case invalidResponse, unauthorized, rateLimited, unavailable, rejected(Int)
-    case disconnected, interrupted, contentBlocked, outputLimit, incompatibleImages, noModel
+    case disconnected, interrupted, contentBlocked, outputLimit, incompatibleImages, invalidImage, imageTooLarge, noModel
 
     var errorDescription: String? {
         switch self {
@@ -16,8 +16,43 @@ enum ProviderError: LocalizedError, Equatable {
         case .contentBlocked: return "The provider blocked or refused this response."
         case .outputLimit: return "Generation stopped at the model output limit."
         case .incompatibleImages: return "The selected model does not accept image attachments."
+        case .invalidImage: return "The provider could not read an attached image."
+        case .imageTooLarge: return "The attached image exceeds the provider’s size limit."
         case .noModel: return "Select an available model before sending."
         }
+    }
+
+    static func fromPayload(_ payload: JSONObject?, fallback: Self) -> Self {
+        let code = payload?["code"] as? String ?? payload?["status"] as? String ?? ""
+        let type = payload?["type"] as? String ?? ""
+        for value in [code.lowercased(), type.lowercased()] {
+            switch value {
+            case "unsupported_image", "image_input_not_supported", "unsupported_image_input",
+                 "model_does_not_support_image", "image_not_supported": return .incompatibleImages
+            case "invalid_image", "invalid_image_format", "invalid_base64_image", "image_parse_error",
+                 "invalid_image_url", "image_decode_error": return .invalidImage
+            case "image_too_large", "image_file_too_large", "image_size_exceeded": return .imageTooLarge
+            case "rate_limit_exceeded", "insufficient_quota", "resource_exhausted", "rate_limit_error": return .rateLimited
+            case "server_error", "unavailable", "internal", "overloaded_error", "api_error": return .unavailable
+            default: break
+            }
+        }
+
+        // Providers often use a generic code. Classify their text without displaying or persisting it.
+        if let message = payload?["message"] as? String {
+            let detail = message.prefix(1024).lowercased()
+            if detail.contains("image") {
+                if detail.contains("too large") || detail.contains("maximum image size") { return .imageTooLarge }
+                if detail.contains("invalid base64") || detail.contains("decode") ||
+                    detail.contains("invalid image format") { return .invalidImage }
+                if detail.contains("does not support") || detail.contains("doesn't support") ||
+                    detail.contains("not supported") || detail.contains("only supports text") { return .incompatibleImages }
+            }
+        }
+        if fallback == .invalidResponse || fallback == .interrupted {
+            if type.lowercased() == "invalid_request_error" || code.uppercased() == "INVALID_ARGUMENT" { return .rejected(400) }
+        }
+        return fallback
     }
 }
 
@@ -69,7 +104,8 @@ struct HTTPProviderTransport: ProviderTransport {
             let (bytes, response) = try await session.bytes(for: request)
             defer { bytes.task.cancel() }
             await planDiagnostics?.received(response)
-            if planUsage, let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode),
+               planUsage || [400, 413, 415, 422].contains(http.statusCode) {
                 var body = Data()
                 for try await byte in bytes {
                     count += 1
@@ -158,11 +194,9 @@ struct HTTPProviderTransport: ProviderTransport {
                 await planDiagnostics?.sawError(code)
                 await planDiagnostics?.advance(.terminalEvent)
                 if planUsage { throw ChatGPTPlanError.responses(status: nil, code: code, requestID: requestID) }
-                switch code {
-                case "rate_limit_exceeded", "insufficient_quota": throw ProviderError.rateLimited
-                case "server_error": throw ProviderError.unavailable
-                default: throw OpenAIStreamError.structuredError
-                }
+                let classified = ProviderError.fromPayload(error, fallback: .invalidResponse)
+                if classified == .invalidResponse { throw OpenAIStreamError.structuredError }
+                throw classified
             }
             if probing { throw OpenAIStreamError.unrecognizedSSE }
             await planDiagnostics?.advance(.terminalEvent)
@@ -202,6 +236,10 @@ struct HTTPProviderTransport: ProviderTransport {
         case 401, 403: throw ProviderError.unauthorized
         case 429: throw ProviderError.rateLimited
         case 500...599: throw ProviderError.unavailable
+        case 400, 413, 415, 422:
+            let object = try? decode(body)
+            let payload = object?["error"] as? JSONObject
+            throw ProviderError.fromPayload(payload, fallback: .rejected(http.statusCode))
         default: throw ProviderError.rejected(http.statusCode)
         }
     }

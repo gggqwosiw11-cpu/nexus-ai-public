@@ -38,6 +38,9 @@ struct AnthropicProvider: AIProvider {
 
     func sendMessage(_ request: ChatRequest, key: String, emit: (GenerationEvent) -> Void) async throws {
         let response = try await transport.json(makeRequest(request, key: key, streaming: false))
+        if let error = response["error"] as? JSONObject {
+            throw ProviderError.fromPayload(error, fallback: .invalidResponse)
+        }
         emitMetadata(response, emit: emit)
         guard let blocks = response["content"] as? [JSONObject] else { throw ProviderError.invalidResponse }
         for block in blocks where block["type"] as? String == "text" {
@@ -67,11 +70,7 @@ struct AnthropicProvider: AIProvider {
                 emit(.completed)
                 return true
             case "error":
-                switch (data["error"] as? JSONObject)?["type"] as? String {
-                case "rate_limit_error": throw ProviderError.rateLimited
-                case "overloaded_error", "api_error": throw ProviderError.unavailable
-                default: throw ProviderError.interrupted
-                }
+                throw ProviderError.fromPayload(data["error"] as? JSONObject, fallback: .interrupted)
             default: break
             }
             return false

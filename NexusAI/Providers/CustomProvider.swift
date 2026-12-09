@@ -145,6 +145,9 @@ struct CustomChatProvider: AIProvider {
 
     func sendMessage(_ request: ChatRequest, key: String, emit: (GenerationEvent) -> Void) async throws {
         let response = try await transport.json(completionRequest(request, key: key, streaming: false))
+        if let error = response["error"] as? JSONObject {
+            throw ProviderError.fromPayload(error, fallback: .invalidResponse)
+        }
         guard let choice = (response["choices"] as? [JSONObject])?.first,
               let message = choice["message"] as? JSONObject else { throw ProviderError.invalidResponse }
         if let text = message["content"] as? String, !text.isEmpty { emit(.text(text)) }
@@ -162,7 +165,10 @@ struct CustomChatProvider: AIProvider {
                 return true
             }
             let object = try decode(Data(event.data.utf8))
-            guard object["error"] == nil, let choices = object["choices"] as? [JSONObject] else { throw ProviderError.invalidResponse }
+            if let error = object["error"] as? JSONObject {
+                throw ProviderError.fromPayload(error, fallback: .invalidResponse)
+            }
+            guard let choices = object["choices"] as? [JSONObject] else { throw ProviderError.invalidResponse }
             guard let choice = choices.first(where: { ($0["index"] as? Int ?? 0) == 0 }) else { return false }
             if let delta = choice["delta"] as? JSONObject, let text = delta["content"] as? String, !text.isEmpty {
                 sawText = true
@@ -184,7 +190,6 @@ struct CustomChatProvider: AIProvider {
         for turn in request.turns {
             var content: Any = turn.text
             if !turn.images.isEmpty, turn.role == .user {
-                guard request.model.vision else { throw ProviderError.incompatibleImages }
                 var parts: [JSONObject] = []
                 if !turn.text.isEmpty { parts.append(["type": "text", "text": turn.text]) }
                 parts += turn.images.map { ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64," + $0.base64EncodedString()]] }

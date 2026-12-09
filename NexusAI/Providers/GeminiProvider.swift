@@ -72,11 +72,7 @@ struct GeminiProvider: AIProvider {
         if let model = response["modelVersion"] as? String { emit(.metadata("resolvedModel", model)) }
         if let id = response["responseId"] as? String { emit(.metadata("requestID", id)) }
         if let error = response["error"] as? JSONObject {
-            switch error["status"] as? String {
-            case "RESOURCE_EXHAUSTED": throw ProviderError.rateLimited
-            case "UNAVAILABLE", "INTERNAL": throw ProviderError.unavailable
-            default: throw ProviderError.interrupted
-            }
+            throw ProviderError.fromPayload(error, fallback: .interrupted)
         }
         if let feedback = response["promptFeedback"] as? JSONObject, feedback["blockReason"] as? String != nil {
             throw ProviderError.contentBlocked

@@ -11,73 +11,82 @@ struct TranscriptView: View {
 
     var body: some View {
         ScrollViewReader { reader in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: style.metric(16)) {
-                    ForEach(model.messages) { message in
-                        MessageView(
-                            message: message, url: model.repository.url,
-                            response: model.response,
-                            isGenerating: model.activeGeneration == model.activeConversation?.id && message.status == .generating
-                        )
-                    }
-                    if let reply = model.retryablePhotoReply {
-                        GlassButton(title: "Retry photo message", symbol: "arrow.clockwise") {
-                            model.send(retryingPhotoReply: reply)
+            GeometryReader { viewport in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: style.metric(16)) {
+                        ForEach(model.messages) { message in
+                            MessageView(
+                                message: message, url: model.repository.url,
+                                response: model.response,
+                                isGenerating: model.activeGeneration == model.activeConversation?.id && message.status == .generating
+                            )
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                    }
-                    Color.clear.frame(height: 1)
-                        .id("end")
-                        .background {
-                            GeometryReader { geometry in
-                                Color.clear.preference(key: TranscriptEnd.self, value: geometry.frame(in: .named("transcript")).maxY)
+                        if let reply = model.retryablePhotoReply {
+                            GlassButton(title: "Retry photo message", symbol: "arrow.clockwise") {
+                                model.send(retryingPhotoReply: reply)
                             }
                         }
+                        Color.clear.frame(height: 1)
+                            .id("end")
+                            .background {
+                                GeometryReader { geometry in
+                                    Color.clear.preference(key: TranscriptEnd.self, value: geometry.frame(in: .named("transcript")).maxY)
+                                }
+                            }
+                    }
+                    .frame(width: max(0, viewport.size.width - style.gutter * 2), alignment: .leading)
+                    .padding(.horizontal, style.gutter)
+                    .padding(.top, style.metric(14))
+                    .padding(.bottom, style.metric(5))
                 }
-                .padding(.horizontal, style.gutter)
-                .padding(.top, style.metric(14))
-                .padding(.bottom, style.metric(5))
-            }
-            .coordinateSpace(name: "transcript")
-            .accessibilityIdentifier("transcriptViewport")
-            .background {
-                GeometryReader { geometry in
-                    Color.clear
-                        .onAppear { viewportHeight = geometry.size.height; reader.scrollTo("end", anchor: .bottom) }
-                        .onChange(of: geometry.size.height) { height in
-                            viewportHeight = height
-                            if following { reader.scrollTo("end", anchor: .bottom) }
-                        }
+                .coordinateSpace(name: "transcript")
+                .accessibilityIdentifier("transcriptViewport")
+                .background {
+                    GeometryReader { geometry in
+                        Color.clear
+                            .onAppear { viewportHeight = geometry.size.height; reader.scrollTo("end", anchor: .bottom) }
+                            .onChange(of: geometry.size.height) { height in
+                                viewportHeight = height
+                                if following { reader.scrollTo("end", anchor: .bottom) }
+                            }
+                    }
                 }
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { value in
-                if value.translation.height > 15 { following = false }
-            })
-            .onPreferenceChange(TranscriptEnd.self) { offset in
-                if let offset, offset <= viewportHeight + 20 { following = true }
-            }
-            .onReceive(model.response.$visibleText) { _ in
-                if following && model.activeGeneration == model.activeConversation?.id {
-                    DispatchQueue.main.async { if following { reader.scrollTo("end", anchor: .bottom) } }
+                .scrollDismissesKeyboard(.interactively)
+                .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { value in
+                    if value.translation.height > 15 { following = false }
+                })
+                .onPreferenceChange(TranscriptEnd.self) { offset in
+                    if let offset, offset <= viewportHeight + 20 { following = true }
                 }
-            }
-            .onChange(of: model.messages.count) { _ in
-                if following {
+                .onReceive(model.response.$visibleText) { _ in
+                    if following && model.activeGeneration == model.activeConversation?.id {
+                        DispatchQueue.main.async { if following { reader.scrollTo("end", anchor: .bottom) } }
+                    }
+                }
+                .onChange(of: model.messages.count) { _ in
+                    if following {
+                        DispatchQueue.main.async { reader.scrollTo("end", anchor: .bottom) }
+                    }
+                }
+                .onChange(of: model.activeGeneration) { _ in
+                    if following {
+                        DispatchQueue.main.async { if following { reader.scrollTo("end", anchor: .bottom) } }
+                    }
+                }
+                .onChange(of: model.activeConversation?.id) { _ in
+                    following = true
                     DispatchQueue.main.async { reader.scrollTo("end", anchor: .bottom) }
                 }
-            }
-            .onChange(of: model.activeConversation?.id) { _ in
-                following = true
-                DispatchQueue.main.async { reader.scrollTo("end", anchor: .bottom) }
-            }
-            .overlay(alignment: .bottomTrailing) {
-                if !following {
-                    GlassIconButton(symbol: "arrow.down", label: "Jump to latest message") {
-                        following = true
-                        reader.scrollTo("end", anchor: .bottom)
+                .overlay(alignment: .bottomTrailing) {
+                    if !following {
+                        GlassIconButton(symbol: "arrow.down", label: "Jump to latest message") {
+                            following = true
+                            reader.scrollTo("end", anchor: .bottom)
+                        }
+                        .background { GlassSurface(material: .clear, radius: style.control / 2) }
+                        .padding(12)
                     }
-                    .background { GlassSurface(material: .clear, radius: style.control / 2) }
-                    .padding(12)
                 }
             }
         }
@@ -97,6 +106,7 @@ private struct MessageView: View {
     let response: LiveResponse
     let isGenerating: Bool
     @Environment(\.workspaceStyle) private var style
+    @ScaledMetric(relativeTo: .body) private var markdownScale: CGFloat = 1
     @State private var preview: Attachment?
     @State private var showActions = false
 
@@ -121,6 +131,7 @@ private struct MessageView: View {
                             if let model = message.model { Text(model).workspaceFont(.caption, design: .monospaced) }
                             if let routeLabel { routeLabel.workspaceFont(.caption) }
                         }
+                        .fixedSize(horizontal: false, vertical: true)
                         .foregroundStyle(style.secondary)
                         .padding(.vertical, style.metric(9))
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -129,7 +140,7 @@ private struct MessageView: View {
             }
             .sheet(item: $preview) { item in
                 GlassSheet(title: Text(item.name)) {
-                    attachmentImage(item, fit: true)
+                    attachmentImage(item)
                         .padding(style.gutter)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -142,7 +153,9 @@ private struct MessageView: View {
             VStack(alignment: .leading, spacing: style.metric(6)) {
                 if !message.attachments.isEmpty { attachmentsView }
                 if !message.text.isEmpty {
-                    Text(message.text).workspaceFont(.body).lineSpacing(style.metric(3)).textSelection(.enabled)
+                    Text(message.text).workspaceFont(.body).lineSpacing(style.metric(3))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
                 }
             }
             .padding(.horizontal, style.metric(12))
@@ -158,7 +171,7 @@ private struct MessageView: View {
     }
 
     private var messageContent: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: style.metric(9)) {
             HStack(spacing: style.metric(7)) {
                 Text(message.role == .system ? "System" : "Assistant")
                     .workspaceFont(.caption, weight: .semibold)
@@ -174,14 +187,25 @@ private struct MessageView: View {
                 LiveMessage(response: response)
             } else if !message.text.isEmpty {
                 if message.role == .assistant {
-                    MarkdownView(text: message.text, config: workspaceMarkdown(style)).safeMessageLinks()
+                    MarkdownView(text: message.text, config: workspaceMarkdown(style, textScale: markdownScale))
+                        .safeMessageLinks()
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
-                    Text(message.text).workspaceFont(.body).lineSpacing(4).textSelection(.enabled)
+                    Text(message.text).workspaceFont(.body).lineSpacing(style.metric(3))
+                        .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             if !isGenerating && message.status != .complete {
-                Text(statusTitle).workspaceFont(.caption).foregroundStyle(style.secondary)
+                VStack(alignment: .leading, spacing: style.metric(4)) {
+                    Text(statusTitle).workspaceFont(.caption, weight: .semibold)
+                    if let error = message.generationError {
+                        Text(error).workspaceFont(.footnote).textSelection(.enabled)
+                            .accessibilityIdentifier("messageError")
+                    }
+                }
+                .foregroundStyle(style.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -191,7 +215,8 @@ private struct MessageView: View {
             HStack {
                 ForEach(message.attachments) { item in
                     Button { preview = item } label: {
-                        attachmentImage(item).frame(width: style.metric(92), height: style.metric(74)).clipped()
+                        attachmentImage(item).frame(width: style.metric(92), height: style.metric(74))
+                            .background(style.elevated)
                             .clipShape(GlassContour(radius: style.controlRadius))
                     }
                     .buttonStyle(.plain)
@@ -232,9 +257,9 @@ private struct MessageView: View {
     }
 
     @ViewBuilder
-    private func attachmentImage(_ item: Attachment, fit: Bool = false) -> some View {
+    private func attachmentImage(_ item: Attachment) -> some View {
         if let image = UIImage(contentsOfFile: url(item).path) {
-            Image(uiImage: image).resizable().aspectRatio(contentMode: fit ? .fit : .fill)
+            Image(uiImage: image).resizable().scaledToFit()
         } else {
             Image(systemName: "photo.badge.exclamationmark")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -248,6 +273,7 @@ private struct LiveMessage: View {
     @ObservedObject var response: LiveResponse
     @Environment(\.workspaceStyle) private var style
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .body) private var markdownScale: CGFloat = 1
 
     var body: some View {
         if response.visibleText.isEmpty {
@@ -258,7 +284,7 @@ private struct LiveMessage: View {
         } else {
             StreamedMarkdownView(
                 source: MarkdownUpdates(snapshots: response.snapshots),
-                config: workspaceMarkdown(style, animate: !reduceMotion)
+                config: workspaceMarkdown(style, textScale: markdownScale, animate: !reduceMotion)
             )
                 .safeMessageLinks()
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -266,12 +292,13 @@ private struct LiveMessage: View {
     }
 }
 
-private func workspaceMarkdown(_ style: WorkspaceStyle, animate: Bool = false) -> MarkdownRenderConfig {
-    func font(_ value: UIFont) -> UIFont { value.withSize(style.metric(value.pointSize)) }
+private func workspaceMarkdown(_ style: WorkspaceStyle, textScale: CGFloat, animate: Bool = false) -> MarkdownRenderConfig {
+    func metric(_ value: CGFloat) -> CGFloat { style.metric(value) * textScale }
+    func font(_ value: UIFont) -> UIFont { value.withSize(metric(value.pointSize)) }
     func fonts(_ value: TextFonts) -> TextFonts {
         TextFonts(normal: font(value.normal), italic: value.italic.map(font), bold: value.bold.map(font),
-                  boldItalic: value.boldItalic.map(font), preferredLetterSpacing: value.preferredLetterSpacing.map(style.metric),
-                  preferredLineHeight: value.preferredLineHeight.map(style.metric))
+                  boldItalic: value.boldItalic.map(font), preferredLetterSpacing: value.preferredLetterSpacing.map(metric),
+                  preferredLineHeight: value.preferredLineHeight.map(metric))
     }
     func textStyle(_ value: MarkdownRenderConfig.MarkdownTextStyle) -> MarkdownRenderConfig.MarkdownTextStyle {
         .init(textFonts: fonts(value.textFonts), textColor: value.textColor)

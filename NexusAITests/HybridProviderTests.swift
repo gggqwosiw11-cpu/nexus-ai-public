@@ -148,15 +148,18 @@ final class HybridProviderTests: XCTestCase {
     func testCustomImageRequestAndValidation() async throws {
         var config = fixtureProvider()
         let adapter = CustomChatProvider(configuration: config, headers: [:], transport: HybridTransport())
-        let input = ChatRequest(model: CustomModel(id: "model-one", vision: true).choice, instructions: "Be brief.",
+        let input = ChatRequest(model: CustomModel(id: "model-one", vision: false).choice, instructions: "Be brief.",
                                 turns: [.init(role: .user, text: "Describe", images: [Data([1, 2])])], maximumOutput: 512)
-        let urlRequest = try adapter.completionRequest(input, key: "fixture-key", streaming: true)
-        let body = try decode(XCTUnwrap(urlRequest.httpBody))
-        let messages = try XCTUnwrap(body["messages"] as? [JSONObject])
-        let content = try XCTUnwrap(messages.last?["content"] as? [JSONObject])
-        XCTAssertEqual(content.map { $0["type"] as? String }, ["text", "image_url"])
-        XCTAssertEqual(body["stream"] as? Bool, true)
-        XCTAssertEqual(body["temperature"] as? Double, 0.3)
+        for streaming in [false, true] {
+            let urlRequest = try adapter.completionRequest(input, key: "fixture-key", streaming: streaming)
+            let body = try decode(XCTUnwrap(urlRequest.httpBody))
+            let messages = try XCTUnwrap(body["messages"] as? [JSONObject])
+            let content = try XCTUnwrap(messages.last?["content"] as? [JSONObject])
+            XCTAssertEqual(content.map { $0["type"] as? String }, ["text", "image_url"])
+            XCTAssertEqual((content.last?["image_url"] as? JSONObject)?["url"] as? String, "data:image/jpeg;base64,AQI=")
+            XCTAssertEqual(body["stream"] as? Bool, streaming)
+            XCTAssertEqual(body["temperature"] as? Double, 0.3)
+        }
         for base in ["http://example.com/v1", "https://user:pass@example.com/v1", "https://example.com/v1?q=secret"] {
             config.baseURL = base
             XCTAssertThrowsError(try config.validated())

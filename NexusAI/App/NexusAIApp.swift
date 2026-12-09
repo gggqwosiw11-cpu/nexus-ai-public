@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 @main
 struct NexusAIApp: App {
@@ -20,6 +21,8 @@ struct NexusAIApp: App {
 private struct WorkspaceRoot: View {
     @State private var model: WorkspaceModel?
     @State private var failure: String?
+    @State private var showingLaunch = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Group {
@@ -35,7 +38,24 @@ private struct WorkspaceRoot: View {
                 .padding()
                 .preferredColorScheme(.dark)
             } else {
-                ProgressView().task { open() }
+                Color.clear
+            }
+        }
+        .allowsHitTesting(!showingLaunch)
+        .accessibilityHidden(showingLaunch)
+        .overlay {
+            if showingLaunch {
+                NexusLaunchView(reduceMotion: reduceMotion)
+                    .transition(.opacity)
+            }
+        }
+        .task {
+            guard showingLaunch else { return }
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            open()
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+                showingLaunch = false
             }
         }
     }
@@ -90,8 +110,22 @@ private struct WorkspaceRoot: View {
     #if DEBUG
     private func loadChatFixture(into storage: WorkspaceRepository) throws {
         let conversation = Conversation(title: "Streaming in Swift", provider: .openAI, model: "swift-fixture")
-        let user = Message(role: .user, text: "Show me how to store a partial response in Swift.")
-        let answer = Message(
+        let layoutFixture = ProcessInfo.processInfo.arguments.contains("--ui-testing-chat-layout")
+        let userText = "Show me how to store a partial response in Swift."
+            + (layoutFixture ? "\n\n" + String(repeating: "longword", count: 15) : "")
+        let codeLine = layoutFixture ? "\n    // " + String(repeating: "longCode", count: 15) : ""
+        let images: [StagedImage]
+        if layoutFixture {
+            let sample = UIGraphicsImageRenderer(size: CGSize(width: 120, height: 66)).image {
+                UIColor.systemIndigo.setFill()
+                $0.fill(CGRect(x: 0, y: 0, width: 120, height: 66))
+            }
+            images = [try ImagePreparation.prepare(sample, name: "Layout sample")]
+        } else {
+            images = []
+        }
+        let user = Message(role: .user, text: userText, attachments: images.map(\.attachment))
+        var answer = Message(
             role: .assistant,
             text: """
             ### Save each checkpoint
@@ -100,13 +134,17 @@ private struct WorkspaceRoot: View {
             ```swift
             struct ReplyCheckpoint: Codable {
                 var text: String
-                var isComplete: Bool
+                var isComplete: Bool\(codeLine)
             }
             ```
             """,
             date: user.date.addingTimeInterval(1), provider: .openAI, model: "Swift example"
         )
-        try storage.saveTurn(conversation, user: user, assistant: answer, images: [])
+        if layoutFixture {
+            answer.status = .failed
+            answer.generationError = "The provider rejected the image format."
+        }
+        try storage.saveTurn(conversation, user: user, assistant: answer, images: images)
         try storage.save(ProviderSettings(catalog: [
             AIModel(provider: .openAI, id: "swift-fixture", name: "Swift example", summary: "Responses API", vision: true)
         ]), for: .openAI)

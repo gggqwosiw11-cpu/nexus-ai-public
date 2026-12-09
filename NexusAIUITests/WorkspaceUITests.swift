@@ -150,6 +150,34 @@ final class WorkspaceUITests: XCTestCase {
         }
     }
 
+    func testLongChatContentStaysAboveComposer() {
+        let app = XCUIApplication()
+        app.launchArguments += ["--ui-testing", "--ui-testing-chat", "--ui-testing-chat-layout", "-AppleLanguages", "(en)"]
+        app.launch()
+        let transcript = app.scrollViews["transcriptViewport"].firstMatch
+        XCTAssertTrue(transcript.waitForExistence(timeout: 10))
+        let error = transcript.staticTexts["messageError"]
+        XCTAssertTrue(error.waitForExistence(timeout: 6))
+        XCTAssertEqual(error.label, "The provider rejected the image format.")
+        let bubble = app.descendants(matching: .any)["userMessageBubble"].firstMatch
+        if !bubble.isHittable { transcript.swipeDown() }
+        XCTAssertTrue(bubble.exists)
+        XCTAssertGreaterThanOrEqual(bubble.frame.minX, transcript.frame.minX - 1)
+        XCTAssertLessThanOrEqual(bubble.frame.maxX, transcript.frame.maxX + 1)
+        XCTAssertTrue(bubble.buttons["Layout sample"].exists)
+
+        let field = app.textFields["messageInput"].firstMatch
+        let composer = field.exists ? field : app.textViews["messageInput"].firstMatch
+        XCTAssertLessThanOrEqual(transcript.frame.maxY, composer.frame.minY)
+        capture("24-chat-long-content", in: app)
+        composer.tap()
+        composer.typeText("First line\nSecond line")
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        XCTAssertLessThanOrEqual(transcript.frame.maxY, composer.frame.minY)
+        XCTAssertLessThanOrEqual(app.buttons["Send message"].frame.maxY, app.keyboards.firstMatch.frame.minY + 1)
+        capture("25-chat-long-content-keyboard", in: app)
+    }
+
     func testScaleAndKeyboardKeepDraft() {
         let app = XCUIApplication()
         app.launchArguments += ["--ui-testing", "--ui-testing-chat", "-AppleLanguages", "(en)"]
