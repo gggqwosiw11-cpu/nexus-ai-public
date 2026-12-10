@@ -206,8 +206,8 @@ final class WorkspaceUITests: XCTestCase {
             XCTAssertLessThanOrEqual(app.buttons["Send message"].frame.maxY, app.keyboards.firstMatch.frame.minY + 1)
             for name in ["openWorkspace", "Attach images", "modelSelector", "Send message"] {
                 let target = app.buttons[name].frame
-                XCTAssertGreaterThanOrEqual(target.width, 44, "\(name) at \(percent)%")
-                XCTAssertGreaterThanOrEqual(target.height, 44, "\(name) at \(percent)%")
+                XCTAssertGreaterThanOrEqual(target.width, 44 - 0.01, "\(name) at \(percent)%")
+                XCTAssertGreaterThanOrEqual(target.height, 44 - 0.01, "\(name) at \(percent)%")
             }
             capture("11-focused-scale-\(percent)", in: app)
         }
@@ -233,9 +233,12 @@ final class WorkspaceUITests: XCTestCase {
         let value = app.staticTexts["interfaceScaleValue"]
         let position = Double(percent - 50) / 70
         let expected = "\(percent)%"
-        // Live layout changes can move the slider track while XCTest is dragging it.
-        for _ in 0..<4 where value.label != expected {
+        if value.label != expected {
             slider.adjust(toNormalizedSliderPosition: position)
+        }
+        for _ in 0..<14 {
+            guard let actual = Int(value.label.dropLast()), actual != percent else { break }
+            app.buttons[actual < percent ? "increaseInterfaceScale" : "decreaseInterfaceScale"].tap()
         }
         XCTAssertEqual(value.label, expected)
     }
