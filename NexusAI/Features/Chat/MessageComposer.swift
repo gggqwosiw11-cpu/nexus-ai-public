@@ -227,14 +227,15 @@ struct GlassComposer: View {
 
     private var thumbnails: some View {
         ScrollView(.horizontal) {
-            HStack(spacing: 8) {
+            HStack(spacing: max(4, style.metric(8))) {
                 ForEach(model.images) { image in
                     ZStack(alignment: .topTrailing) {
                         Button { selectedImage = image } label: {
                             if let photo = UIImage(data: image.data) {
-                                Image(uiImage: photo).resizable().scaledToFit().frame(width: 82, height: 66)
+                                Image(uiImage: photo).resizable().scaledToFit()
+                                    .frame(width: max(64, style.metric(82)), height: max(56, style.metric(66)))
                                     .background(style.elevated)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    .clipShape(RoundedRectangle(cornerRadius: max(5, style.metric(8))))
                             }
                         }
                         .buttonStyle(.plain)
@@ -255,7 +256,7 @@ struct GlassComposer: View {
                     }
                 }
             }
-            .padding([.top, .horizontal], 10)
+            .padding([.top, .horizontal], max(5, style.metric(10)))
         }
         .scrollIndicators(.hidden)
     }
