@@ -4,8 +4,10 @@ struct WorkspaceStyle {
     var dark: Bool
     var scale: CGFloat = 1
     func metric(_ value: CGFloat) -> CGFloat { value * scale }
+    func textSize(_ points: CGFloat, minimum: CGFloat) -> CGFloat { max(metric(points), minimum) }
     var gutter: CGFloat { metric(GlassTokens.gutter) }
     var control: CGFloat { max(44, metric(GlassTokens.control)) }
+    var controlDiameter: CGFloat { max(28, metric(GlassTokens.control)) }
     var controlRadius: CGFloat { metric(GlassTokens.controlRadius) }
     var panelRadius: CGFloat { metric(GlassTokens.panelRadius) }
     var cardRadius: CGFloat { metric(GlassTokens.cardRadius) }
@@ -21,30 +23,32 @@ struct WorkspaceStyle {
 private struct WorkspaceFont: ViewModifier {
     @Environment(\.workspaceStyle) private var style
     @ScaledMetric private var points: CGFloat
+    @ScaledMetric private var minimumPoints: CGFloat
     private let weight: Font.Weight
     private let design: Font.Design
 
     init(_ textStyle: Font.TextStyle, weight: Font.Weight, design: Font.Design) {
-        let size: CGFloat
+        let sizes: (standard: CGFloat, minimum: CGFloat)
         switch textStyle {
-        case .largeTitle: size = 34
-        case .title: size = 28
-        case .title2: size = 22
-        case .title3: size = 20
-        case .callout: size = 16
-        case .subheadline: size = 15
-        case .footnote: size = 13
-        case .caption: size = 12
-        case .caption2: size = 11
-        default: size = 17
+        case .largeTitle: sizes = (34, 20)
+        case .title: sizes = (28, 19)
+        case .title2: sizes = (22, 17)
+        case .title3: sizes = (20, 15)
+        case .callout: sizes = (16, 13)
+        case .subheadline: sizes = (15, 13)
+        case .footnote: sizes = (13, 12)
+        case .caption: sizes = (12, 11)
+        case .caption2: sizes = (11, 11)
+        default: sizes = (17, 14)
         }
-        _points = ScaledMetric(wrappedValue: size, relativeTo: textStyle)
+        _points = ScaledMetric(wrappedValue: sizes.standard, relativeTo: textStyle)
+        _minimumPoints = ScaledMetric(wrappedValue: sizes.minimum, relativeTo: textStyle)
         self.weight = weight
         self.design = design
     }
 
     func body(content: Content) -> some View {
-        content.font(.system(size: style.metric(points), weight: weight, design: design))
+        content.font(.system(size: style.textSize(points, minimum: minimumPoints), weight: weight, design: design))
     }
 }
 

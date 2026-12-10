@@ -154,7 +154,7 @@ struct Preferences: Codable, Equatable {
 }
 
 enum InterfaceScale {
-    static let minimum = 80
+    static let minimum = 50
     static let maximum = 120
     static let step = 5
 

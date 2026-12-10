@@ -131,7 +131,7 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(model.preferences.effectiveInterfaceScale, 100)
         model.selectModel(provider: .gemini, id: "gemini", route: .official(.gemini))
         model.draft = "Keep this draft"
-        for value in stride(from: 80, through: 120, by: 5) {
+        for value in stride(from: 50, through: 120, by: 5) {
             model.setInterfaceScale(value)
             XCTAssertEqual(model.preferences.effectiveInterfaceScale, value)
             XCTAssertEqual(try repository.preferences().effectiveInterfaceScale, value)
@@ -141,7 +141,19 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(try WorkspaceRepository(directory: path).preferences().effectiveInterfaceScale, 120)
         XCTAssertEqual(InterfaceScale.normalized(113), 115)
         XCTAssertEqual(InterfaceScale.normalized(Int.max), 120)
-        XCTAssertEqual(InterfaceScale.normalized(Int.min), 80)
+        XCTAssertEqual(InterfaceScale.normalized(Int.min), 50)
+        model.setInterfaceScale(50)
+        XCTAssertEqual(try WorkspaceRepository(directory: path).preferences().effectiveInterfaceScale, 50)
+    }
+
+    func testCompactInterfaceScalePreservesTouchAndReadableText() {
+        for percent in [50, 70, 80, 100, 120] {
+            let style = WorkspaceStyle(dark: true, scale: CGFloat(percent) / 100)
+            XCTAssertGreaterThanOrEqual(style.control, 44)
+            XCTAssertLessThanOrEqual(style.controlDiameter, style.control)
+            XCTAssertGreaterThanOrEqual(style.textSize(17, minimum: 14), 14)
+            XCTAssertEqual(style.metric(20), CGFloat(percent) / 5, accuracy: 0.001)
+        }
     }
 
     @MainActor

@@ -23,14 +23,15 @@ struct GlassIconButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: style.metric(quiet ? 14 : 16), weight: .semibold))
-                .frame(width: style.control, height: style.control)
+                .font(.system(size: style.textSize(quiet ? 14 : 16, minimum: 12), weight: .semibold))
+                .frame(width: style.controlDiameter, height: style.controlDiameter)
                 .foregroundStyle(filled ? style.background : style.text)
                 .background {
                     if filled { Circle().fill(style.text) }
-                    else if !quiet { GlassCardSurface(radius: style.control / 2) }
+                    else if !quiet { GlassCardSurface(radius: style.controlDiameter / 2) }
                 }
-                .contentShape(Circle())
+                .frame(width: style.control, height: style.control)
+                .contentShape(Rectangle())
         }
         .buttonStyle(GlassPress())
         .accessibilityLabel(label)
@@ -48,8 +49,8 @@ struct GlassButton: View {
         Button(action: action) {
             Label(title, systemImage: symbol)
                 .workspaceFont(.subheadline, weight: .semibold)
-                .frame(minHeight: style.control)
-                .padding(.horizontal, 14)
+                .padding(.horizontal, max(8, style.metric(14)))
+                .frame(minWidth: style.control, minHeight: style.control)
                 .background {
                     if prominent { GlassContour(radius: style.controlRadius).fill(style.text) }
                     else { GlassCardSurface(radius: style.controlRadius) }

@@ -17,6 +17,7 @@ struct TranscriptView: View {
                         ForEach(model.messages) { message in
                             MessageView(
                                 message: message, url: model.repository.url,
+                                availableWidth: max(0, viewport.size.width - style.gutter * 2),
                                 response: model.response,
                                 isGenerating: model.activeGeneration == model.activeConversation?.id && message.status == .generating
                             )
@@ -103,6 +104,7 @@ private struct TranscriptEnd: PreferenceKey {
 private struct MessageView: View {
     let message: Message
     let url: (Attachment) -> URL
+    let availableWidth: CGFloat
     let response: LiveResponse
     let isGenerating: Bool
     @Environment(\.workspaceStyle) private var style
@@ -148,19 +150,25 @@ private struct MessageView: View {
     }
 
     private var userContent: some View {
-        HStack(alignment: .bottom, spacing: style.metric(4)) {
+        let inset = max(6, style.metric(9))
+        let radius = max(10, style.metric(15))
+        let photoWidth = max(1, min(480, availableWidth) - style.control - style.metric(28) - inset * 2)
+        return HStack(alignment: .bottom, spacing: style.metric(4)) {
             Spacer(minLength: style.metric(24))
-            VStack(alignment: .leading, spacing: style.metric(6)) {
-                if !message.attachments.isEmpty { attachmentsView }
+            VStack(alignment: .leading, spacing: max(5, style.metric(7))) {
+                if !message.attachments.isEmpty {
+                    UserMessageAttachments(attachments: message.attachments, availableWidth: photoWidth, url: url) {
+                        preview = $0
+                    }
+                }
                 if !message.text.isEmpty {
                     Text(message.text).workspaceFont(.body).lineSpacing(style.metric(3))
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
                 }
             }
-            .padding(.horizontal, style.metric(12))
-            .padding(.vertical, style.metric(9))
-            .background { GlassContour(radius: style.metric(13)).fill(style.elevated.opacity(style.dark ? 0.8 : 1)) }
+            .padding(inset)
+            .background { GlassCardSurface(radius: radius, selected: true) }
             .accessibilityElement(children: .contain)
             .accessibilityLabel("You")
             .accessibilityIdentifier("userMessageBubble")
@@ -294,36 +302,42 @@ private struct LiveMessage: View {
 
 private func workspaceMarkdown(_ style: WorkspaceStyle, textScale: CGFloat, animate: Bool = false) -> MarkdownRenderConfig {
     func metric(_ value: CGFloat) -> CGFloat { style.metric(value) * textScale }
-    func font(_ value: UIFont) -> UIFont { value.withSize(metric(value.pointSize)) }
+    func font(_ value: UIFont) -> UIFont {
+        value.withSize(style.textSize(value.pointSize, minimum: 13) * textScale)
+    }
     func fonts(_ value: TextFonts) -> TextFonts {
         TextFonts(normal: font(value.normal), italic: value.italic.map(font), bold: value.bold.map(font),
                   boldItalic: value.boldItalic.map(font), preferredLetterSpacing: value.preferredLetterSpacing.map(metric),
                   preferredLineHeight: value.preferredLineHeight.map(metric))
     }
     func textStyle(_ value: MarkdownRenderConfig.MarkdownTextStyle) -> MarkdownRenderConfig.MarkdownTextStyle {
-        .init(textFonts: fonts(value.textFonts), textColor: value.textColor)
+        // The renderer also uses the paragraph color for inline and display math attachments.
+        .init(textFonts: fonts(value.textFonts), textColor: style.text)
     }
     let heading = MarkdownRenderConfig.defaultHeadingStyle
     let inline = MarkdownRenderConfig.defaultInlineStyle
     let table = MarkdownRenderConfig.defaultTableStyle
     let code = CodeBlockConfig.default
+    let accent = Color(hex: style.dark ? 0xAFCBFF : 0x174A91)
+    let divider = style.secondary.opacity(0.55)
     return MarkdownRenderConfig(
         shouldAnimateText: animate,
         blockQuoteStyle: textStyle(MarkdownRenderConfig.defaultBlockQuoteStyle),
         headingStyle: .init(h1Font: fonts(heading.h1Font), h2Font: fonts(heading.h2Font), h3Font: fonts(heading.h3Font),
                             h4Font: fonts(heading.h4Font), h5Font: fonts(heading.h5Font), h6Font: fonts(heading.h6Font),
-                            textColor: heading.textColor),
+                            textColor: style.text),
         orderedListStyle: textStyle(MarkdownRenderConfig.defaultOrderedListStyle),
         paragraphStyle: textStyle(MarkdownRenderConfig.defaultParagraphStyle),
-        tableStyle: .init(textFonts: fonts(table.textFonts), headerTextColor: table.headerTextColor,
-                          regularTextColor: table.regularTextColor, headerBackgroundColor: table.headerBackgroundColor,
-                          borderColor: table.borderColor, actionButtonColor: table.actionButtonColor),
-        inlineStyle: .init(boldTextColor: inline.boldTextColor, linkTextFont: font(inline.linkTextFont), linkTextColor: inline.linkTextColor,
-                           linkUnderlineStyle: inline.linkUnderlineStyle, codeTextFont: font(inline.codeTextFont), codeTextColor: inline.codeTextColor,
-                           codeBackgroundColor: inline.codeBackgroundColor, codeUnderlineColor: inline.codeUnderlineColor),
-        codeBlockConfig: CodeBlockConfig(backgroundColor: style.panel, foregroundColor: style.secondary,
+        tableStyle: .init(textFonts: fonts(table.textFonts), headerTextColor: style.text,
+                          regularTextColor: style.text, headerBackgroundColor: style.elevated,
+                          borderColor: divider, actionButtonColor: accent),
+        inlineStyle: .init(boldTextColor: style.text, linkTextFont: font(inline.linkTextFont), linkTextColor: accent,
+                           linkUnderlineStyle: inline.linkUnderlineStyle, codeTextFont: font(inline.codeTextFont), codeTextColor: style.text,
+                           codeBackgroundColor: style.elevated, codeUnderlineColor: style.secondary),
+        codeBlockConfig: CodeBlockConfig(theme: .a11y, backgroundColor: style.panel, foregroundColor: style.text,
                                          codeTextFonts: fonts(code.codeTextFonts), chromeTextFonts: fonts(code.chromeTextFonts)),
-        blockSpacing: style.metric(16)
+        blockSpacing: style.metric(16),
+        thematicBreakColor: divider
     )
 }
 

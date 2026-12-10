@@ -22,6 +22,7 @@ private struct WorkspaceRoot: View {
     @State private var model: WorkspaceModel?
     @State private var failure: String?
     @State private var showingLaunch = true
+    @State private var launchShownEnough = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -45,7 +46,10 @@ private struct WorkspaceRoot: View {
         .accessibilityHidden(showingLaunch)
         .overlay {
             if showingLaunch {
-                NexusLaunchView(reduceMotion: reduceMotion)
+                NexusLaunchView(reduceMotion: reduceMotion) {
+                    launchShownEnough = true
+                    finishLaunchIfReady()
+                }
                     .transition(.opacity)
             }
         }
@@ -54,9 +58,14 @@ private struct WorkspaceRoot: View {
             await Task.yield()
             guard !Task.isCancelled else { return }
             open()
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
-                showingLaunch = false
-            }
+            finishLaunchIfReady()
+        }
+    }
+
+    private func finishLaunchIfReady() {
+        guard showingLaunch, launchShownEnough, model != nil || failure != nil else { return }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+            showingLaunch = false
         }
     }
 
@@ -145,6 +154,31 @@ private struct WorkspaceRoot: View {
             answer.generationError = "The provider rejected the image format."
         }
         try storage.saveTurn(conversation, user: user, assistant: answer, images: images)
+        if ProcessInfo.processInfo.arguments.contains("--ui-testing-readability") {
+            let photos = try [("Landscape sample", CGSize(width: 240, height: 120)),
+                              ("Portrait sample", CGSize(width: 120, height: 180))].map { name, size in
+                let photo = UIGraphicsImageRenderer(size: size).image { context in
+                    UIColor.systemIndigo.setFill()
+                    context.fill(CGRect(origin: .zero, size: size))
+                }
+                return try ImagePreparation.prepare(photo, name: name)
+            }
+            let prompt = Message(role: .user, text: "Реши", date: answer.date.addingTimeInterval(1),
+                                 attachments: photos.map(\.attachment))
+            let explanation = Message(role: .assistant, text: #"""
+            ### Решение
+
+            1. Рассмотрим выражение \(x_1^2 + \alpha\).
+            2. Сравним с результатом **вычисления**.
+
+            $$
+            \frac{a_1}{b^2} + \sqrt{x} = \pi
+            $$
+
+            Затем проверим ответ.
+            """#, date: prompt.date.addingTimeInterval(1))
+            try storage.saveTurn(conversation, user: prompt, assistant: explanation, images: photos)
+        }
         try storage.save(ProviderSettings(catalog: [
             AIModel(provider: .openAI, id: "swift-fixture", name: "Swift example", summary: "Responses API", vision: true)
         ]), for: .openAI)

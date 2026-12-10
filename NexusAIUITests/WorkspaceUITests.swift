@@ -137,8 +137,8 @@ final class WorkspaceUITests: XCTestCase {
         app.buttons["composerScale"].tap()
         let slider = app.sliders["interfaceScaleSlider"]
         XCTAssertTrue(slider.waitForExistence(timeout: 4))
-        for (position, percent) in [(0.0, 80), (1.0, 120)] {
-            slider.adjust(toNormalizedSliderPosition: position)
+        for percent in [50, 120] {
+            selectInterfaceScale(percent, slider: slider, app: app)
             capture("14-largest-text-keyboard-\(percent)", in: app)
             let send = app.buttons["Send message"]
             let models = app.buttons["modelSelector"]
@@ -198,16 +198,20 @@ final class WorkspaceUITests: XCTestCase {
         app.buttons["composerScale"].tap()
         let slider = app.sliders["interfaceScaleSlider"]
         XCTAssertTrue(slider.waitForExistence(timeout: 4))
-        for (position, percent) in [(0.0, 80), (1.0, 120)] {
-            slider.adjust(toNormalizedSliderPosition: position)
-            XCTAssertEqual(app.staticTexts["interfaceScaleValue"].label, "\(percent)%")
+        for percent in [50, 70, 80, 100, 120] {
+            selectInterfaceScale(percent, slider: slider, app: app)
             XCTAssertTrue(app.keyboards.firstMatch.exists)
             XCTAssertEqual(app.buttons["modelSelector"].label, originalModel)
             XCTAssertTrue((composer.value as? String)?.contains("Second line") == true)
             XCTAssertLessThanOrEqual(app.buttons["Send message"].frame.maxY, app.keyboards.firstMatch.frame.minY + 1)
+            for name in ["openWorkspace", "Attach images", "modelSelector", "Send message"] {
+                let target = app.buttons[name].frame
+                XCTAssertGreaterThanOrEqual(target.width, 44, "\(name) at \(percent)%")
+                XCTAssertGreaterThanOrEqual(target.height, 44, "\(name) at \(percent)%")
+            }
             capture("11-focused-scale-\(percent)", in: app)
         }
-        slider.adjust(toNormalizedSliderPosition: 0.5)
+        selectInterfaceScale(50, slider: slider, app: app)
         app.buttons["openWorkspace"].tap()
         XCTAssertTrue(app.textFields["historySearch"].waitForExistence(timeout: 4))
         let drawer = app.descendants(matching: .any)["workspaceDrawer"].firstMatch
@@ -218,8 +222,22 @@ final class WorkspaceUITests: XCTestCase {
         XCTAssertFalse(app.keyboards.firstMatch.exists)
         capture("12-sidebar-reference-with-chat", in: app)
         app.buttons["workspaceSettings"].tap()
-        XCTAssertTrue(app.sliders["interfaceScaleSlider"].waitForExistence(timeout: 5))
+        let settingsSlider = app.sliders["interfaceScaleSlider"]
+        XCTAssertTrue(settingsSlider.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts["interfaceScaleValue"].label, "50%")
+        selectInterfaceScale(100, slider: settingsSlider, app: app)
         capture("13-interface-scale-settings", in: app)
+    }
+
+    private func selectInterfaceScale(_ percent: Int, slider: XCUIElement, app: XCUIApplication) {
+        let value = app.staticTexts["interfaceScaleValue"]
+        let position = Double(percent - 50) / 70
+        let expected = "\(percent)%"
+        // Live layout changes can move the slider track while XCTest is dragging it.
+        for _ in 0..<4 where value.label != expected {
+            slider.adjust(toNormalizedSliderPosition: position)
+        }
+        XCTAssertEqual(value.label, expected)
     }
 
     func testOfficialGeminiHandoffCopiesAndImportsResponse() {
