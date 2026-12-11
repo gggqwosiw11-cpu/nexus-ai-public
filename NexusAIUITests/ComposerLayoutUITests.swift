@@ -65,7 +65,7 @@ final class ComposerLayoutUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts.matching(identifier: "Fixture native prompt").count, 1)
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Fixture native reply"))
             .firstMatch.waitForExistence(timeout: 8))
-        app.buttons["assistantMessageOptions"].lastMatch.tap()
+        app.buttons.matching(identifier: "assistantMessageOptions").firstMatch.tap()
         XCTAssertTrue(app.buttons["Copy message"].waitForExistence(timeout: 5))
     }
 
