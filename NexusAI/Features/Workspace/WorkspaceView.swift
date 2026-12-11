@@ -5,9 +5,10 @@ struct WorkspaceView: View {
     @ObservedObject var model: WorkspaceModel
     @Environment(\.colorScheme) private var systemScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.scenePhase) private var scenePhase
     @State private var showDrawer = false
+    @GestureState(resetTransaction: Transaction(animation: .spring(response: 0.34, dampingFraction: 0.88)))
+    private var drawerDragOffset: CGFloat? = nil
     @State private var sheet: WorkspaceSheet?
     @State private var showComposerScale = false
     @State private var attachmentPanelDraft: UUID?
@@ -16,6 +17,9 @@ struct WorkspaceView: View {
     @AccessibilityFocusState private var voiceOverFocus: WorkspaceFocus?
     @Environment(\.dynamicTypeSize) private var textSize
     private var drawerFraction: CGFloat { textSize.isAccessibilitySize ? 0.84 : 0.56 }
+    private var drawerProgress: CGFloat {
+        min(max((drawerDragOffset ?? (showDrawer ? 1 : 0)), 0), 1)
+    }
 
     private enum WorkspaceFocus: Hashable { case toolbar, drawer }
 
@@ -37,66 +41,67 @@ struct WorkspaceView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .leading) {
-            chatLayout
-                .blur(radius: showDrawer && !reduceTransparency ? 0.6 : 0)
-                .accessibilityHidden(showDrawer || attachmentPanelDraft != nil)
-                .allowsHitTesting(!showDrawer && attachmentPanelDraft == nil)
-            if !showDrawer && attachmentPanelDraft == nil {
-                Color.clear
-                    .frame(width: 14)
-                    .contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 24).onEnded {
-                        if $0.translation.width > 40, abs($0.translation.height) < 70 { toggleDrawer(true) }
-                    })
-                    .accessibilityHidden(true)
-            }
-            if showDrawer {
-                GeometryReader { geometry in
+        GeometryReader { geometry in
+            let drawerWidth = geometry.size.width * drawerFraction
+            ZStack(alignment: .leading) {
+                GlassDrawer(model: model, isOpen: showDrawer, close: { toggleDrawer(false) }, settings: {
+                    toggleDrawer(false)
+                    sheet = .settings
+                })
+                .frame(width: drawerWidth)
+                .offset(x: drawerWidth * (drawerProgress - 1))
+                .accessibilityElement(children: .contain)
+                .accessibilityAddTraits(drawerProgress > 0 ? .isModal : [])
+                .accessibilityAction(.escape) { toggleDrawer(false) }
+                .accessibilityFocused($voiceOverFocus, equals: .drawer)
+                .accessibilityIdentifier("workspaceDrawer")
+                .accessibilityHidden(drawerProgress == 0)
+                .allowsHitTesting(drawerProgress > 0)
+
+                chatLayout
+                    .frame(width: geometry.size.width, height: geometry.size.height)
+                    .offset(x: drawerWidth * drawerProgress)
+                    .accessibilityHidden(showDrawer || drawerDragOffset != nil || attachmentPanelDraft != nil)
+                    .allowsHitTesting(!showDrawer && attachmentPanelDraft == nil)
+
+                if showDrawer {
                     Button { toggleDrawer(false) } label: {
-                        Rectangle().fill(.black.opacity(style.dark ? 0.38 : 0.19))
-                            .frame(width: geometry.size.width * (1 - drawerFraction))
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-                            .ignoresSafeArea(edges: .vertical)
+                        Rectangle().fill(.black.opacity(0.001))
+                            .frame(width: geometry.size.width - drawerWidth, height: geometry.size.height)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .frame(width: geometry.size.width - drawerWidth, height: geometry.size.height, alignment: .leading)
+                    .offset(x: drawerWidth)
                     .accessibilityLabel("Dismiss workspace")
                     .accessibilityIdentifier("workspaceScrim")
                 }
-                .transition(reduceMotion ? .identity : .opacity)
-                GeometryReader { geometry in
-                    GlassDrawer(model: model, close: { toggleDrawer(false) }, settings: {
-                        toggleDrawer(false)
-                        sheet = .settings
-                    })
-                    .frame(width: geometry.size.width * drawerFraction)
-                    .accessibilityElement(children: .contain)
-                    .accessibilityAddTraits(.isModal)
-                    .accessibilityAction(.escape) { toggleDrawer(false) }
-                    .accessibilityFocused($voiceOverFocus, equals: .drawer)
-                    .accessibilityIdentifier("workspaceDrawer")
-                    .onAppear { voiceOverFocus = .drawer }
+
+                if let draft = attachmentPanelDraft {
+                    AttachmentOverlayView(
+                        limit: ImagePreparation.maximumCount - model.images.count,
+                        close: { attachmentPanelDraft = nil },
+                        open: { source in
+                            attachmentPanelDraft = nil
+                            if model.draftSessionID == draft { attachmentSource = source }
+                        },
+                        finished: { images in
+                            guard model.draftSessionID == draft else { return }
+                            for image in images { model.addImage(image) }
+                            attachmentPanelDraft = nil
+                        }
+                    )
+                    .zIndex(1)
                 }
-                .transition(reduceMotion ? .identity : .move(edge: .leading))
             }
-            if let draft = attachmentPanelDraft {
-                AttachmentOverlayView(
-                    limit: ImagePreparation.maximumCount - model.images.count,
-                    close: { attachmentPanelDraft = nil },
-                    open: { source in
-                        attachmentPanelDraft = nil
-                        if model.draftSessionID == draft { attachmentSource = source }
-                    },
-                    finished: { images in
-                        guard model.draftSessionID == draft else { return }
-                        for image in images { model.addImage(image) }
-                        attachmentPanelDraft = nil
-                    }
-                )
-                .zIndex(1)
-            }
+            .frame(width: geometry.size.width, height: geometry.size.height, alignment: .leading)
+            .contentShape(Rectangle())
+            .clipped()
+            .coordinateSpace(name: "workspaceViewport")
+            .simultaneousGesture(drawerGesture(width: drawerWidth))
         }
         .animation(reduceMotion ? nil : GlassTokens.motion, value: attachmentPanelDraft != nil)
+        .transaction { if reduceMotion { $0.animation = nil } }
         .background { GlassBackground() }
         .foregroundStyle(style.text)
         .tint(style.text)
@@ -114,6 +119,10 @@ struct WorkspaceView: View {
         .preferredColorScheme(colorScheme)
         .workspaceErrors(model, enabled: sheet == nil && model.displayedHandoff == nil)
         .onChange(of: composerFocused) { if !$0 { showComposerScale = false } }
+        .onChange(of: showDrawer) { isOpen in
+            if isOpen { voiceOverFocus = .drawer }
+            else { voiceOverFocus = .toolbar }
+        }
         .onChange(of: model.draftSessionID) { _ in
             composerFocused = false
             attachmentPanelDraft = nil
@@ -155,10 +164,7 @@ struct WorkspaceView: View {
             GlassComposer(model: model, focused: $composerFocused, attachmentSource: $attachmentSource, openAttachments: {
                 composerFocused = false
                 attachmentPanelDraft = model.draftSessionID
-            }) {
-                composerFocused = false
-                sheet = .models
-            }
+            })
             .padding(.horizontal, style.gutter)
             .padding(.top, style.metric(5))
             .padding(.bottom, style.metric(4))
@@ -167,24 +173,35 @@ struct WorkspaceView: View {
     }
 
     private var header: some View {
-        GlassNavigationBar(title: Text(model.activeConversation?.title ?? "Nexus AI")) {
-            GlassIconButton(symbol: "sidebar.left", label: "Open workspace") { toggleDrawer(true) }
-                .accessibilityIdentifier("openWorkspace")
-                .accessibilityFocused($voiceOverFocus, equals: .toolbar)
-        } trailing: {
-            HStack(spacing: style.metric(5)) {
-                if composerFocused {
-                    GlassIconButton(symbol: "textformat.size", label: "Interface Scale", filled: showComposerScale) {
-                        withAnimation(reduceMotion ? nil : GlassTokens.motion) { showComposerScale.toggle() }
+        VStack(alignment: .leading, spacing: style.metric(6)) {
+            GlassNavigationBar(title: Text(model.activeConversation?.title ?? "Nexus AI")) {
+                Color.clear.frame(width: style.control, height: style.control).accessibilityHidden(true)
+            } trailing: {
+                HStack(spacing: style.metric(5)) {
+                    if composerFocused {
+                        GlassIconButton(symbol: "textformat.size", label: "Interface Scale", filled: showComposerScale) {
+                            withAnimation(reduceMotion ? nil : GlassTokens.motion) { showComposerScale.toggle() }
+                        }
+                        .accessibilityIdentifier("composerScale")
                     }
-                    .accessibilityIdentifier("composerScale")
+                    GlassIconButton(symbol: "slider.horizontal.3", label: "Chat settings") {
+                        composerFocused = false
+                        sheet = .generation
+                    }
+                    .accessibilityIdentifier("chatSettings")
+                    GlassIconButton(symbol: "square.and.pencil", label: "New conversation") { model.newConversation() }
                 }
-                GlassIconButton(symbol: "slider.horizontal.3", label: "Chat settings") {
-                    composerFocused = false
-                    sheet = .generation
+            }
+
+            HStack(spacing: style.metric(4)) {
+                GlassIconButton(symbol: "sidebar.left", label: "Open workspace") { toggleDrawer(true) }
+                    .accessibilityIdentifier("openWorkspace")
+                    .accessibilityFocused($voiceOverFocus, equals: .toolbar)
+                HeaderModelSelector(model: model) {
+                    dismissKeyboard()
+                    sheet = .models
                 }
-                .accessibilityIdentifier("chatSettings")
-                GlassIconButton(symbol: "square.and.pencil", label: "New conversation") { model.newConversation() }
+                .frame(maxWidth: 250, alignment: .leading)
             }
         }
     }
@@ -219,10 +236,42 @@ struct WorkspaceView: View {
         if composerFocused { composerFocused = false }
     }
 
+    private func drawerGesture(width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 12, coordinateSpace: .named("workspaceViewport"))
+            .updating($drawerDragOffset) { value, progress, transaction in
+                guard attachmentPanelDraft == nil, sheet == nil, model.displayedHandoff == nil,
+                      !reduceMotion,
+                      abs(value.translation.width) > abs(value.translation.height) * 1.25 else { return }
+                let openingFromEdge = !showDrawer && value.startLocation.x <= 24 && value.translation.width > 0
+                let closingFromChat = showDrawer && value.startLocation.x >= width && value.translation.width < 0
+                guard openingFromEdge || closingFromChat else { return }
+                let base: CGFloat = showDrawer ? 1 : 0
+                progress = min(max(base + value.translation.width / max(width, 1), 0), 1)
+                transaction.animation = nil
+            }
+            .onEnded { value in
+                guard attachmentPanelDraft == nil, sheet == nil, model.displayedHandoff == nil,
+                      abs(value.translation.width) > abs(value.translation.height) * 1.25 else { return }
+                let openingFromEdge = !showDrawer && value.startLocation.x <= 24 && value.translation.width > 0
+                let closingFromChat = showDrawer && value.startLocation.x >= width && value.translation.width < 0
+                guard openingFromEdge || closingFromChat else { return }
+                let base: CGFloat = showDrawer ? 1 : 0
+                let projected = base + value.predictedEndTranslation.width / max(width, 1)
+                let velocity = value.predictedEndTranslation.width - value.translation.width
+                let shouldOpen = showDrawer
+                    ? projected > 0.55 || (velocity > 65 && value.translation.width < -24)
+                    : projected > 0.42 || (velocity > 65 && value.translation.width > 24)
+                guard shouldOpen != showDrawer else { return }
+                toggleDrawer(shouldOpen)
+            }
+    }
+
     private func toggleDrawer(_ value: Bool) {
-        composerFocused = false
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.28)) { showDrawer = value }
-        if !value { voiceOverFocus = .toolbar }
+        guard showDrawer != value else { return }
+        if value { composerFocused = false }
+        withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.88)) {
+            showDrawer = value
+        }
         if model.preferences.haptics { UISelectionFeedbackGenerator().selectionChanged() }
     }
 }

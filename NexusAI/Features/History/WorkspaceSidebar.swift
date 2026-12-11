@@ -2,6 +2,7 @@ import SwiftUI
 
 struct GlassDrawer: View {
     @ObservedObject var model: WorkspaceModel
+    let isOpen: Bool
     let close: () -> Void
     let settings: () -> Void
     @Environment(\.workspaceStyle) private var style
@@ -67,6 +68,9 @@ struct GlassDrawer: View {
         .onChange(of: model.conversations) { _ in
             if !search.isEmpty { matches = model.search(search) }
         }
+        .onChange(of: isOpen) { isOpen in
+            if !isOpen { searchFocused = false }
+        }
         .sheet(item: $editor) { SidebarEditorView(selection: $0, model: model) }
         .sheet(item: $menu, onDismiss: runMenuAction) { item in itemMenu(item) }
         .confirmationDialog("Delete this item?", isPresented: Binding(
@@ -96,10 +100,6 @@ struct GlassDrawer: View {
             Spacer(minLength: 0)
             GlassIconButton(symbol: "xmark", label: "Close workspace", action: close)
         }
-        .contentShape(Rectangle())
-        .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded {
-            if $0.translation.width < -60, abs($0.translation.height) < 70 { close() }
-        })
     }
 
     private var drawerTitle: some View {

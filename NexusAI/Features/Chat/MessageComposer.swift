@@ -9,7 +9,6 @@ struct GlassComposer: View {
     var focused: FocusState<Bool>.Binding
     @Binding var attachmentSource: AttachmentSource?
     let openAttachments: () -> Void
-    let chooseModel: () -> Void
     @Environment(\.workspaceStyle) private var style
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var textSize
@@ -67,25 +66,6 @@ struct GlassComposer: View {
         }
     }
 
-    private var billingLabel: Text {
-        if model.officialDestination != nil { return Text("Subscription / Official App") }
-        if case .custom = model.draftHybridRoute {
-            return model.draftCustomProvider?.enabled == true ? Text("Custom API · API billing") : Text("Custom API unavailable")
-        }
-        if model.billingMismatch {
-            return model.usesChatGPTPlan ? Text("ChatGPT plan · select an API model")
-                : Text("OpenAI API key · select a plan model")
-        }
-        if model.usesChatGPTPlan {
-            return model.canUseChatGPTPlan ? Text("Using ChatGPT plan") : Text("ChatGPT plan unavailable")
-        }
-        switch model.draftProvider {
-        case .openAI: return Text("OpenAI API key · API billing")
-        case .anthropic: return Text("Anthropic API key")
-        case .gemini: return Text("Gemini API key")
-        }
-    }
-
     private var inputSurface: some View {
         VStack(alignment: .leading, spacing: 0) {
             if !model.images.isEmpty { thumbnails }
@@ -108,59 +88,19 @@ struct GlassComposer: View {
     }
 
     private var actionTray: some View {
-        VStack(alignment: .leading, spacing: style.metric(2)) {
-            if textSize.isAccessibilitySize { modelControl }
-            composerActions(includesModel: !textSize.isAccessibilitySize)
-        }
-        .padding(.horizontal, style.metric(4))
-        .background(style.composerActions, in: GlassContour(radius: style.controlRadius))
-        .padding(.horizontal, style.metric(5))
+        composerActions
+            .padding(.horizontal, style.metric(4))
+            .background(style.composerActions, in: GlassContour(radius: style.controlRadius))
+            .padding(.horizontal, style.metric(5))
     }
 
-    private func composerActions(includesModel: Bool) -> some View {
+    private var composerActions: some View {
         HStack(spacing: style.metric(4)) {
             attachmentPicker
-            if includesModel { modelControl }
             Spacer(minLength: 0)
             if loadingPhotos { ProgressView().controlSize(.small).accessibilityLabel("Preparing images") }
             sendControl
         }
-    }
-
-    private var modelControl: some View {
-        Button(action: chooseModel) {
-            HStack(spacing: style.metric(6)) {
-                ProviderBadge(provider: model.draftProvider, custom: model.draftCustomProvider != nil, compact: true)
-                    .fixedSize()
-                Text("\(shortProvider) · \(selectedModel)")
-                    .workspaceFont(.footnote, weight: .semibold)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .accessibilityIdentifier("composerModelName")
-                Image(systemName: "chevron.down")
-                    .font(.system(size: style.textSize(10, minimum: 10), weight: .semibold))
-                    .fixedSize()
-                    .accessibilityHidden(true)
-            }
-            .padding(.horizontal, style.metric(8))
-            .frame(minWidth: 44, minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(GlassPress())
-        .accessibilityIdentifier("modelSelector")
-        .accessibilityLabel(Text("\(model.draftProviderName), \(selectedModel)"))
-        .accessibilityHint(billingLabel)
-        .disabled(model.activeGeneration != nil)
-    }
-
-    private var shortProvider: String {
-        model.draftProvider == .anthropic && model.draftCustomProvider == nil ? "Claude" : model.draftProviderName
-    }
-
-    private var selectedModel: Text {
-        if model.officialDestination != nil { return Text("Official App") }
-        if let selected = model.model { return Text(selected.name) }
-        return Text("Select model")
     }
 
     private var attachmentPicker: some View {

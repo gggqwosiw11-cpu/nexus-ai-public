@@ -4,77 +4,66 @@ on:
 permissions:
   contents: read
 jobs:
-  verify:
-    strategy:
-      fail-fast: false
-      matrix:
-        suite: [unit, keyboard, startup]
+  package:
     runs-on: macos-26
     timeout-minutes: 30
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
       - uses: actions/checkout@v5
+      - run: bash scripts/build-ipa.sh
+      - uses: actions/upload-artifact@v5
+        with:
+          name: NexusAI-IPA
+          path: |
+            build/NexusAI.ipa
+            build/NexusAI.ipa.sha256
+          if-no-files-found: error
+  navigation:
+    strategy:
+      fail-fast: false
+      matrix:
+        phone: [compact, standard]
+    runs-on: macos-26
+    timeout-minutes: 35
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v5
       - name: Boot the iOS simulator
         run: |
-          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for d in json.load(sys.stdin)["devices"]["com.apple.CoreSimulator.SimRuntime.iOS-26-2"] if d["name"] == "iPhone 17"))')
+          runtime=com.apple.CoreSimulator.SimRuntime.iOS-26-2
+          if [[ "${{ matrix.phone }}" == compact ]]; then
+            device=$(xcrun simctl create 'Nexus Compact' com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation "$runtime")
+          else
+            device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for d in json.load(sys.stdin)["devices"][sys.argv[1]] if d["name"] == "iPhone 17"))' "$runtime")
+          fi
           echo "NEXUS_DEVICE=$device" >> "$GITHUB_ENV"
           xcrun simctl boot "$device" || true
           xcrun simctl bootstatus "$device" -b
-      - name: Run unit or keyboard tests
-        if: matrix.suite != 'startup'
+      - name: Verify header, drawer, and preserved chat behavior
         run: |
-          selector=NexusAITests
-          if [[ "${{ matrix.suite }}" == keyboard ]]; then
-            selector=NexusAIUITests/ComposerLayoutUITests/testBlankTranscriptTapPreservesDraftAndSendDismissesKeyboard
+          selectors=(
+            -only-testing:NexusAIUITests/ComposerLayoutUITests
+            -only-testing:NexusAIUITests/WorkspaceUITests/testWorkspaceSwipeOpensClosesAndReturnsAfterShortDrag
+            -only-testing:NexusAIUITests/WorkspaceUITests/testWorkspaceSidebarReferenceWithChat
+          )
+          if [[ "${{ matrix.phone }}" == standard ]]; then
+            selectors+=(
+              -only-testing:NexusAITests
+              -only-testing:NexusAIUITests/ResponsiveAuditUITests/testThemeSwitchUpdatesWorkspaceWithoutRelaunch
+              -only-testing:NexusAIUITests/ResponsiveAuditUITests/testLargestTextKeepsWorkspaceAndSettingsNavigationReachable
+              -only-testing:NexusAIUITests/WorkspaceUITests/testLargestTextKeepsComposerControlsReachable
+              -only-testing:NexusAIUITests/WorkspaceUITests/testScaleAndKeyboardKeepDraft
+              -only-testing:NexusAIUITests/WorkspaceUITests/testWorkspaceDrawerSearchAndSettings
+              -only-testing:NexusAIUITests/WorkspaceUITests/testLongWorkspaceHistoryScrollsWithFixedControls
+              -only-testing:NexusAIUITests/WorkspaceUITests/testGlassTranscriptAndModelSelector
+            )
           fi
           set -o pipefail
-          xcodebuild test -project NexusAI.xcodeproj -scheme NexusAI -skipMacroValidation             -destination "id=$NEXUS_DEVICE" -parallel-testing-enabled NO             "-only-testing:$selector" -resultBundlePath build/NexusAI.xcresult CODE_SIGN_IDENTITY=- 2>&1 |
-              tee /tmp/nexus-xctest.log | awk '/Test Case|Executed|\*\* TEST|error:|failed to initialize/ { print; fflush() }'
-      - name: Measure process cold starts
-        if: matrix.suite == 'startup'
-        run: |
-          set -o pipefail
-          # Record the same uptime value the application already logs, using a runner-readable file.
-          python3 - <<'PY'
-          from pathlib import Path
-          file = Path('NexusAI/App/NexusAIApp.swift')
-          text = file.read_text()
-          target = '                Self.logger.notice('
-          index = text.index(target)
-          file.write_text(text[:index] + '''                if let path = ProcessInfo.processInfo.environment["NEXUS_STARTUP_PROFILE"] {
-                              try? Data(String(elapsed).utf8).write(to: URL(fileURLWithPath: path), options: .atomic)
-                          }
-          ''' + text[index:])
-          PY
-          xcodebuild build -project NexusAI.xcodeproj -scheme NexusAI -skipMacroValidation             -configuration Debug -destination "id=$NEXUS_DEVICE" -derivedDataPath build/derived             CODE_SIGNING_ALLOWED=NO > /tmp/nexus-build.log 2>&1 || { tail -100 /tmp/nexus-build.log; exit 1; }
-          xcrun simctl install "$NEXUS_DEVICE" build/derived/Build/Products/Debug-iphonesimulator/NexusAI.app
-          mkdir -p build/startup
-          python3 - <<'PY' | tee build/startup/timings.txt
-          import os
-          import subprocess
-          import time
-          from pathlib import Path
-
-          device = os.environ["NEXUS_DEVICE"]
-          bundle = "io.github.gggqwosiw11cpu.nexusai"
-          sim = ["xcrun", "simctl"]
-          container = subprocess.check_output([*sim, "get_app_container", device, bundle, "data"], text=True).strip()
-          marker = Path(container) / "Documents" / "startup-profile.txt"
-          env = {**os.environ, "SIMCTL_CHILD_NEXUS_STARTUP_PROFILE": str(marker)}
-          for attempt in range(1, 4):
-              subprocess.run([*sim, "terminate", device, bundle], capture_output=True)
-              marker.unlink(missing_ok=True)
-              start = time.time()
-              subprocess.run([*sim, "launch", device, bundle], env=env, check=True)
-              deadline = time.monotonic() + 30
-              while not marker.exists() and time.monotonic() < deadline:
-                  time.sleep(0.025)
-              assert marker.exists(), "Application did not write the startup marker"
-              total = (marker.stat().st_mtime - start) * 1000
-              print(f"Launch {attempt}: {total:.0f} ms from launch command, {marker.read_text()} ms workspace initialization")
-          PY
-      - name: Export evidence
+          xcodebuild test -project NexusAI.xcodeproj -scheme NexusAI -skipMacroValidation             -destination "id=$NEXUS_DEVICE" -parallel-testing-enabled NO             "${selectors[@]}" -resultBundlePath build/NexusAI.xcresult CODE_SIGN_IDENTITY=- 2>&1 |
+              tee /tmp/nexus-xctest.log | awk '/Test Case|Executed|\*\* TEST|error:|failed to initialize/ {print; fflush()}'
+      - name: Export screenshots and XCTest log
         if: always() && !cancelled()
         run: |
           mkdir -p build/evidence
@@ -82,9 +71,8 @@ jobs:
             xcrun xcresulttool export attachments --path build/NexusAI.xcresult --output-path build/evidence || true
           fi
           cp /tmp/nexus-xctest.log build/evidence/ 2>/dev/null || true
-          cp build/startup/timings.txt build/evidence/ 2>/dev/null || true
       - uses: actions/upload-artifact@v5
         if: always() && !cancelled()
         with:
-          name: NexusAI-${{ matrix.suite }}
+          name: NexusAI-Navigation-${{ matrix.phone }}
           path: build/evidence

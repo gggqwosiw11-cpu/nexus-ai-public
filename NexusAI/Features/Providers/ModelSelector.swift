@@ -167,6 +167,75 @@ struct ModelSelector: View {
     }
 }
 
+struct HeaderModelSelector: View {
+    @ObservedObject var model: WorkspaceModel
+    let action: () -> Void
+    @Environment(\.workspaceStyle) private var style
+
+    private var providerName: Text {
+        if model.draftCustomProvider != nil { return Text(verbatim: model.draftProviderName) }
+        switch model.draftProvider {
+        case .openAI: return Text("OpenAI")
+        case .anthropic: return Text("Claude")
+        case .gemini: return Text("Gemini")
+        }
+    }
+
+    private var selectedModel: Text {
+        if model.officialDestination != nil { return Text("Official App") }
+        if let selected = model.model { return Text(verbatim: selected.name) }
+        return Text("Select model")
+    }
+
+    private var billingLabel: Text {
+        if model.officialDestination != nil { return Text("Subscription / Official App") }
+        if case .custom = model.draftHybridRoute {
+            return model.draftCustomProvider?.enabled == true ? Text("Custom API · API billing") : Text("Custom API unavailable")
+        }
+        if model.billingMismatch {
+            return model.usesChatGPTPlan ? Text("ChatGPT plan · select an API model")
+                : Text("OpenAI API key · select a plan model")
+        }
+        if model.usesChatGPTPlan {
+            return model.canUseChatGPTPlan ? Text("Using ChatGPT plan") : Text("ChatGPT plan unavailable")
+        }
+        switch model.draftProvider {
+        case .openAI: return Text("OpenAI API key · API billing")
+        case .anthropic: return Text("Anthropic API key")
+        case .gemini: return Text("Gemini API key")
+        }
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: style.metric(6)) {
+                ProviderBadge(provider: model.draftProvider, custom: model.draftCustomProvider != nil, compact: true)
+                    .fixedSize()
+                Text("\(providerName) · \(selectedModel)")
+                    .workspaceFont(.footnote, weight: .semibold)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .truncationMode(.tail)
+                    .accessibilityIdentifier("headerModelName")
+                Image(systemName: "chevron.down")
+                    .font(.system(size: style.textSize(10, minimum: 10), weight: .semibold))
+                    .fixedSize()
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, style.metric(9))
+            .frame(minHeight: 44)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(GlassContour(radius: style.controlRadius))
+            .background { GlassCardSurface(radius: style.controlRadius, selected: true) }
+        }
+        .buttonStyle(GlassPress())
+        .accessibilityIdentifier("modelSelector")
+        .accessibilityLabel(Text("\(Text(verbatim: model.draftProviderName)), \(selectedModel)"))
+        .accessibilityHint(billingLabel)
+        .disabled(model.activeGeneration != nil)
+    }
+}
+
 struct ProviderBadge: View {
     let provider: ProviderID
     var custom = false

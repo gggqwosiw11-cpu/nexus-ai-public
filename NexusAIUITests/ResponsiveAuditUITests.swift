@@ -66,6 +66,11 @@ final class ResponsiveAuditUITests: XCTestCase {
             XCTAssertTrue(app.buttons["modelSelector"].waitForExistence(timeout: 5))
             XCTAssertTrue(app.buttons["assistantMessageOptions"].exists)
             screenshot("chat-\(theme)", app)
+            header.tap()
+            let close = app.buttons["Close workspace"]
+            XCTAssertTrue(close.waitForExistence(timeout: 4))
+            screenshot("workspace-\(theme)", app)
+            close.tap()
         }
     }
 

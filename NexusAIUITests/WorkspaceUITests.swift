@@ -292,12 +292,56 @@ final class WorkspaceUITests: XCTestCase {
         XCTAssertEqual(transcript.frame, originalFrame)
     }
 
+    func testWorkspaceSwipeOpensClosesAndReturnsAfterShortDrag() {
+        let app = XCUIApplication()
+        app.launchArguments += ["--ui-testing", "--ui-testing-chat", "--ui-testing-chat-layout", "-AppleLanguages", "(en)"]
+        app.launch()
+
+        let transcript = app.scrollViews["transcriptViewport"]
+        XCTAssertTrue(transcript.waitForExistence(timeout: 10))
+        let originalFrame = transcript.frame
+        let drawer = app.descendants(matching: .any)["workspaceDrawer"].firstMatch
+        let window = app.windows.firstMatch
+        func point(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
+            window.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y))
+        }
+
+        transcript.swipeUp()
+        XCTAssertFalse(drawer.isHittable)
+
+        // A vertical movement that starts at the edge must leave navigation closed.
+        point(0.02, 0.72).press(forDuration: 0.05, thenDragTo: point(0.04, 0.36),
+                                withVelocity: .slow, thenHoldForDuration: 0.15)
+        XCTAssertFalse(drawer.isHittable)
+
+        point(0.02, 0.56).press(forDuration: 0.05, thenDragTo: point(0.15, 0.56),
+                                withVelocity: .slow, thenHoldForDuration: 0.3)
+        XCTAssertFalse(drawer.isHittable)
+        XCTAssertEqual(transcript.frame, originalFrame)
+
+        point(0.02, 0.56).press(forDuration: 0.05, thenDragTo: point(0.70, 0.56))
+        let close = app.buttons["Close workspace"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        XCTAssertTrue(close.isHittable)
+        capture("32-workspace-pushed-by-edge-swipe", in: app)
+
+        point(0.88, 0.56).press(forDuration: 0.05, thenDragTo: point(0.28, 0.56))
+        XCTAssertTrue(app.buttons["openWorkspace"].waitForExistence(timeout: 5))
+        XCTAssertEqual(transcript.frame, originalFrame)
+        XCTAssertTrue(app.staticTexts["Streaming in Swift"].exists)
+    }
+
     func testLongWorkspaceHistoryScrollsWithFixedControls() {
         let app = XCUIApplication()
         app.launchArguments += ["--ui-testing", "--ui-testing-long-history", "-AppleLanguages", "(en)"]
         app.launch()
         let open = app.buttons["openWorkspace"]
         XCTAssertTrue(open.waitForExistence(timeout: 8))
+        open.tap()
+        let newest = app.staticTexts["Fixture session 24"]
+        XCTAssertTrue(newest.waitForExistence(timeout: 4))
+        newest.tap()
+        XCTAssertTrue(app.staticTexts["Fixture session 24"].waitForExistence(timeout: 4))
         open.tap()
         let search = app.textFields["historySearch"]
         XCTAssertTrue(search.waitForExistence(timeout: 4))
@@ -312,6 +356,7 @@ final class WorkspaceUITests: XCTestCase {
         XCTAssertTrue(app.buttons["workspaceSettings"].isHittable)
         last.tap()
         XCTAssertTrue(open.waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["Fixture session 1"].waitForExistence(timeout: 4))
     }
 
     func testChatSettingsPreviewsAndSelectsPreset() {
@@ -364,8 +409,7 @@ final class WorkspaceUITests: XCTestCase {
         app.buttons["openWorkspace"].tap()
         XCTAssertTrue(drawer.waitForExistence(timeout: 4))
         let close = app.buttons["Close workspace"]
-        close.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            .press(forDuration: 0.05, thenDragTo: drawer.coordinate(withNormalizedOffset: CGVector(dx: 0.10, dy: 0.05)))
+        close.tap()
         XCTAssertTrue(app.buttons["openWorkspace"].waitForExistence(timeout: 4))
         app.buttons["openWorkspace"].tap()
         XCTAssertTrue(app.textFields["historySearch"].waitForExistence(timeout: 4))

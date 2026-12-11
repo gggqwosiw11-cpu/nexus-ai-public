@@ -1,7 +1,7 @@
 import XCTest
 
 final class ComposerLayoutUITests: XCTestCase {
-    func testLongModelTitleFitsAndDraftCanGrow() {
+    func testModelSelectorIsInHeaderAndDraftCanGrow() {
         let app = XCUIApplication()
         app.launchArguments += ["--ui-testing", "--ui-testing-chat", "--ui-testing-long-model", "-AppleLanguages", "(en)"]
         app.launch()
@@ -13,8 +13,13 @@ final class ComposerLayoutUITests: XCTestCase {
         let send = app.buttons["Send message"]
         XCTAssertGreaterThanOrEqual(model.frame.height, 43.99)
         XCTAssertLessThanOrEqual(model.frame.height, 46)
-        XCTAssertLessThanOrEqual(attach.frame.maxX, model.frame.minX)
-        XCTAssertLessThanOrEqual(model.frame.maxX, send.frame.minX)
+        let workspace = app.buttons["openWorkspace"]
+        XCTAssertLessThanOrEqual(workspace.frame.maxX, model.frame.minX + 1)
+        XCTAssertLessThan(model.frame.minX, app.windows.firstMatch.frame.midX)
+        XCTAssertLessThan(model.frame.maxY, attach.frame.minY)
+        XCTAssertEqual(attach.frame.midY, send.frame.midY, accuracy: 1)
+        XCTAssertLessThan(attach.frame.maxX, send.frame.minX)
+        XCTAssertEqual(app.buttons.matching(identifier: "modelSelector").count, 1)
         XCTAssertFalse(send.isEnabled)
 
         let field = app.textFields["messageInput"].firstMatch
@@ -27,7 +32,7 @@ final class ComposerLayoutUITests: XCTestCase {
         XCTAssertTrue((composer.value as? String)?.contains("Second line") == true)
         XCTAssertLessThanOrEqual(send.frame.maxY, app.keyboards.firstMatch.frame.minY + 1)
         let shot = XCTAttachment(screenshot: app.screenshot())
-        shot.name = "28-composer-compact-label"
+        shot.name = "28-header-model-and-composer"
         shot.lifetime = .keepAlways
         add(shot)
 
