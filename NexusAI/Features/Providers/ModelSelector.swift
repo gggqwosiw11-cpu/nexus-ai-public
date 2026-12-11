@@ -156,14 +156,15 @@ struct ModelSelector: View {
 struct ProviderBadge: View {
     let provider: ProviderID
     var custom = false
+    var compact = false
     @Environment(\.workspaceStyle) private var style
 
     var body: some View {
         Image(systemName: glyph)
-            .font(.system(size: style.metric(16), weight: .medium))
+            .font(.system(size: compact ? style.textSize(14, minimum: 11) : style.metric(16), weight: .medium))
             .foregroundStyle(style.text)
-            .frame(width: style.metric(34), height: style.metric(34))
-            .background { GlassCardSurface(radius: 11, selected: true) }
+            .frame(width: compact ? nil : style.metric(34), height: compact ? nil : style.metric(34))
+            .background { if !compact { GlassCardSurface(radius: 11, selected: true) } }
             .accessibilityHidden(true)
     }
 

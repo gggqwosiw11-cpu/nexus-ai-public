@@ -179,8 +179,11 @@ private struct WorkspaceRoot: View {
             """#, date: prompt.date.addingTimeInterval(1))
             try storage.saveTurn(conversation, user: prompt, assistant: explanation, images: photos)
         }
+        let modelName = ProcessInfo.processInfo.arguments.contains("--ui-testing-long-model")
+            ? "Swift example with an intentionally long model name for compact composer layout"
+            : "Swift example"
         try storage.save(ProviderSettings(catalog: [
-            AIModel(provider: .openAI, id: "swift-fixture", name: "Swift example", summary: "Responses API", vision: true)
+            AIModel(provider: .openAI, id: "swift-fixture", name: modelName, summary: "Responses API", vision: true)
         ]), for: .openAI)
         try storage.save(ProviderSettings(catalog: [
             AIModel(provider: .gemini, id: "gemini-fixture", name: "Gemini example",

@@ -22,23 +22,22 @@ struct GlassComposer: View {
     @State private var attachmentDraft: UUID?
 
     var body: some View {
-        GlassPanel(material: .frosted, radius: style.panelRadius) {
-            VStack(alignment: .leading, spacing: style.metric(3)) {
-                inputSurface
-                if let pending = model.pendingHandoff {
-                    GlassActionRow(title: "Resume official app session", symbol: "arrow.uturn.backward") { model.displayedHandoff = pending }
-                        .padding(.horizontal, style.metric(13))
-                }
+        VStack(alignment: .leading, spacing: style.metric(4)) {
+            inputSurface
+            if let pending = model.pendingHandoff {
+                GlassActionRow(title: "Resume official app session", symbol: "arrow.uturn.backward") { model.displayedHandoff = pending }
+                    .lineLimit(1)
+                    .padding(.horizontal, style.metric(12))
             }
-            .padding(.bottom, style.metric(4))
         }
-        .overlay {
-            GlassContour(radius: style.panelRadius)
-                .strokeBorder(style.text.opacity(focused.wrappedValue ? 0.26 : 0.16), lineWidth: 1)
-                .allowsHitTesting(false)
+        .padding(.bottom, style.metric(4))
+        .background {
+            GlassSurface(material: .clear, radius: style.panelRadius,
+                         reflectionStrength: focused.wrappedValue ? 0.70 : 0.42)
                 .animation(reduceMotion ? nil : GlassTokens.motion, value: focused.wrappedValue)
         }
         .animation(reduceMotion ? nil : GlassTokens.motion, value: model.images.count)
+        .animation(reduceMotion ? nil : GlassTokens.motion, value: model.draft.filter(\.isNewline).count)
         .onChange(of: attachmentSource) { source in
             guard let source else { return }
             startAttachment(source)
@@ -95,7 +94,7 @@ struct GlassComposer: View {
                 Text("Attached images stay in Nexus AI.")
                     .workspaceFont(.caption2).foregroundStyle(style.secondary).padding(.horizontal, 12).padding(.top, 8)
             }
-            TextField("Message", text: $model.draft, prompt: Text("Message").foregroundColor(style.secondary), axis: .vertical)
+            TextField("Message", text: $model.draft, prompt: Text("Message").foregroundColor(style.secondary.opacity(0.9)), axis: .vertical)
                 .textFieldStyle(.plain)
                 .workspaceFont(.body)
                 .lineLimit(1...(textSize.isAccessibilitySize && focused.wrappedValue ? 2 : 5))
@@ -103,19 +102,17 @@ struct GlassComposer: View {
                 .focused(focused)
                 .accessibilityIdentifier("messageInput")
                 .padding(.horizontal, style.metric(16))
-                .padding(.top, style.metric(14))
-                .padding(.bottom, style.metric(8))
+                .padding(.top, style.metric(10))
+                .padding(.bottom, style.metric(4))
             if textSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: style.metric(4)) {
                     modelControl
                     composerActions(includesModel: false)
                 }
                 .padding(.horizontal, style.metric(8))
-                .padding(.bottom, style.metric(5))
             } else {
                 composerActions(includesModel: true)
                     .padding(.horizontal, style.metric(8))
-                    .padding(.bottom, style.metric(5))
             }
         }
     }
@@ -132,39 +129,44 @@ struct GlassComposer: View {
 
     private var modelControl: some View {
         Button(action: chooseModel) {
-            HStack(spacing: style.metric(8)) {
-                Image(systemName: "chevron.up.chevron.down").workspaceFont(.caption, weight: .semibold)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(model.draftProviderName).workspaceFont(.caption, weight: .medium).foregroundStyle(style.text)
-                        .lineLimit(1)
-                    if model.officialDestination != nil { Text("Official App").lineLimit(1) }
-                    else if let selected = model.model { Text(selected.name).lineLimit(2) }
-                    else { Text("Select model").lineLimit(1) }
-                }
-                .workspaceFont(.caption, weight: .semibold)
-                Image(systemName: "chevron.down").workspaceFont(.caption2, weight: .semibold)
+            HStack(spacing: style.metric(6)) {
+                ProviderBadge(provider: model.draftProvider, custom: model.draftCustomProvider != nil, compact: true)
+                    .fixedSize()
+                Text("\(shortProvider) · \(selectedModel)")
+                    .workspaceFont(.footnote, weight: .semibold)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .accessibilityIdentifier("composerModelName")
+                Image(systemName: "chevron.down")
+                    .font(.system(size: style.textSize(10, minimum: 10), weight: .semibold))
+                    .fixedSize()
                     .accessibilityHidden(true)
             }
-            .padding(.horizontal, style.metric(12))
-            .padding(.vertical, style.metric(2))
-            .frame(minHeight: style.metric(36))
-            .background { GlassCardSurface(radius: style.metric(17)) }
+            .padding(.horizontal, style.metric(8))
             .frame(minWidth: 44, minHeight: 44)
-            .contentShape(Capsule())
+            .contentShape(Rectangle())
         }
         .buttonStyle(GlassPress())
         .accessibilityIdentifier("modelSelector")
+        .accessibilityLabel(Text("\(model.draftProviderName), \(selectedModel)"))
         .accessibilityHint(billingLabel)
         .disabled(model.activeGeneration != nil)
+    }
+
+    private var shortProvider: String {
+        model.draftProvider == .anthropic && model.draftCustomProvider == nil ? "Claude" : model.draftProviderName
+    }
+
+    private var selectedModel: Text {
+        if model.officialDestination != nil { return Text("Official App") }
+        if let selected = model.model { return Text(selected.name) }
+        return Text("Select model")
     }
 
     private var attachmentPicker: some View {
         Button(action: openAttachments) {
             Image(systemName: "plus")
                 .font(.system(size: style.metric(14), weight: .semibold))
-                .frame(width: style.metric(36), height: style.metric(36))
-                .background { GlassSurface(material: .clear, radius: style.metric(18)) }
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
         }
@@ -182,7 +184,8 @@ struct GlassComposer: View {
         return GlassIconButton(
             symbol: generating ? "stop.fill" : "arrow.up",
             label: generating ? "Stop generation" : "Send message",
-            filled: generating || model.canSend
+            filled: generating || model.canSend,
+            quiet: true
         ) {
             if generating { model.stop() }
             else {

@@ -162,7 +162,7 @@ struct WorkspaceView: View {
     }
 
     private var header: some View {
-        GlassNavigationBar(title: Text(model.activeConversation?.title ?? "Nexus AI")) {
+        GlassNavigationBar(title: Text(model.activeConversation?.title ?? "Nexus AI"), titleLines: 1) {
             GlassIconButton(symbol: "sidebar.left", label: "Open workspace") { toggleDrawer(true) }
                 .accessibilityIdentifier("openWorkspace")
                 .accessibilityFocused($voiceOverFocus, equals: .toolbar)

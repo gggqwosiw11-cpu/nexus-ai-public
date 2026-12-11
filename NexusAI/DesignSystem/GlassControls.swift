@@ -221,6 +221,7 @@ struct GlassSegmentedControl<Value: Hashable>: View {
 
 struct GlassNavigationBar<Leading: View, Trailing: View>: View {
     let title: Text
+    var titleLines = 2
     @Environment(\.workspaceStyle) private var style
     @ViewBuilder var leading: Leading
     @ViewBuilder var trailing: Trailing
@@ -230,7 +231,8 @@ struct GlassNavigationBar<Leading: View, Trailing: View>: View {
             leading.frame(minWidth: style.control, alignment: .leading)
             title
                 .workspaceFont(.headline, weight: .semibold)
-                .lineLimit(2)
+                .lineLimit(titleLines)
+                .truncationMode(.tail)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
                 .accessibilityAddTraits(.isHeader)

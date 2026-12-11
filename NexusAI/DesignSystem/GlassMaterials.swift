@@ -96,6 +96,7 @@ struct GlassBackground: View {
 struct GlassSurface: View {
     let material: GlassMaterial
     let radius: CGFloat
+    var reflectionStrength: Double? = nil
     @Environment(\.workspaceStyle) private var style
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -109,7 +110,7 @@ struct GlassSurface: View {
                 shape.fill(style.background.opacity(material.tint))
             }
             if radius > 0 {
-                GlassReflection(radius: radius, strength: material == .clear ? 1 : 0.73)
+                GlassReflection(radius: radius, strength: reflectionStrength ?? (material == .clear ? 1 : 0.73))
             }
         }
         .accessibilityHidden(true)
