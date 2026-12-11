@@ -222,7 +222,7 @@ struct HeaderModelSelector: View {
             }
             .padding(.horizontal, style.metric(12))
             .padding(.vertical, style.metric(5))
-            .background { GlassCardSurface(radius: 22, selected: true) }
+            .background { GlassSurface(material: .clear, radius: 22, reflectionStrength: 0.62) }
             .frame(minHeight: style.control, alignment: .leading)
             .contentShape(GlassContour(radius: 22))
         }

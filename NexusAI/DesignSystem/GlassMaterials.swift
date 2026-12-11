@@ -13,7 +13,6 @@ enum GlassTokens {
     static let panelMotion = Animation.spring(response: 0.30, dampingFraction: 0.88)
     static let drawerMotion = Animation.spring(response: 0.36, dampingFraction: 0.90)
     static let contentMotion = Animation.easeInOut(duration: 0.22)
-    // Compatibility alias for existing glass components during incremental UI work.
     static let shadowRadius: CGFloat = 20
 }
 

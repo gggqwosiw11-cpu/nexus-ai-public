@@ -102,7 +102,21 @@ struct WorkspaceView: View {
         }
         .animation(reduceMotion ? nil : GlassTokens.panelMotion, value: attachmentPanelDraft != nil)
         .transaction { if reduceMotion { $0.animation = nil } }
-        .background { GlassBackground() }
+        .background {
+            GlassBackground()
+                .overlay {
+                    if style.dark {
+                        LinearGradient(stops: [
+                            .init(color: .black.opacity(0.34), location: 0),
+                            .init(color: .black.opacity(0.42), location: 0.23),
+                            .init(color: .clear, location: 0.48)
+                        ], startPoint: .top, endPoint: .bottom)
+                        .ignoresSafeArea()
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    }
+                }
+        }
         .foregroundStyle(style.text)
         .tint(style.text)
         .sheet(item: $sheet) { sheet in
@@ -179,7 +193,7 @@ struct WorkspaceView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: style.metric(8)) {
             ZStack {
-                GlassSurface(material: .clear, radius: style.panelRadius)
+                GlassSurface(material: .clear, radius: style.panelRadius, reflectionStrength: 0.62)
                 Text(model.activeConversation?.title ?? "Nexus AI")
                     .workspaceFont(.headline, weight: .semibold)
                     .compactControlLabel()
