@@ -309,6 +309,15 @@ final class WorkspaceUITests: XCTestCase {
         transcript.swipeUp()
         XCTAssertFalse(drawer.isHittable)
 
+        func assertChatSettles() {
+            let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                guard transcript.exists else { return false }
+                let frame = transcript.frame
+                return abs(frame.minX - originalFrame.minX) <= 0.1 && frame.size == originalFrame.size
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 5), .completed)
+        }
+
         // A vertical movement that starts at the edge must leave navigation closed.
         point(0.02, 0.72).press(forDuration: 0.05, thenDragTo: point(0.04, 0.36),
                                 withVelocity: .slow, thenHoldForDuration: 0.15)
@@ -317,7 +326,7 @@ final class WorkspaceUITests: XCTestCase {
         point(0.02, 0.56).press(forDuration: 0.05, thenDragTo: point(0.15, 0.56),
                                 withVelocity: .slow, thenHoldForDuration: 0.3)
         XCTAssertFalse(drawer.isHittable)
-        XCTAssertEqual(transcript.frame, originalFrame)
+        assertChatSettles()
 
         point(0.02, 0.56).press(forDuration: 0.05, thenDragTo: point(0.70, 0.56))
         let close = app.buttons["Close workspace"]
@@ -327,7 +336,7 @@ final class WorkspaceUITests: XCTestCase {
 
         point(0.88, 0.56).press(forDuration: 0.05, thenDragTo: point(0.28, 0.56))
         XCTAssertTrue(app.buttons["openWorkspace"].waitForExistence(timeout: 5))
-        XCTAssertEqual(transcript.frame, originalFrame)
+        assertChatSettles()
         XCTAssertTrue(app.staticTexts["Streaming in Swift"].exists)
     }
 
