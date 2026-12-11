@@ -325,8 +325,8 @@ final class WorkspaceUITests: XCTestCase {
 
         point(0.02, 0.56).press(forDuration: 0.05, thenDragTo: point(0.15, 0.56),
                                 withVelocity: .slow, thenHoldForDuration: 0.3)
-        XCTAssertFalse(drawer.isHittable)
         assertChatSettles()
+        XCTAssertFalse(drawer.isHittable)
 
         point(0.02, 0.56).press(forDuration: 0.05, thenDragTo: point(0.70, 0.56))
         let close = app.buttons["Close workspace"]
