@@ -37,7 +37,6 @@ struct GlassComposer: View {
                 .animation(reduceMotion ? nil : GlassTokens.motion, value: focused.wrappedValue)
         }
         .animation(reduceMotion ? nil : GlassTokens.motion, value: model.images.count)
-        .animation(reduceMotion ? nil : GlassTokens.motion, value: model.draft.filter(\.isNewline).count)
         .onChange(of: attachmentSource) { source in
             guard let source else { return }
             startAttachment(source)
@@ -104,17 +103,18 @@ struct GlassComposer: View {
                 .padding(.horizontal, style.metric(16))
                 .padding(.top, style.metric(10))
                 .padding(.bottom, style.metric(4))
-            if textSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: style.metric(4)) {
-                    modelControl
-                    composerActions(includesModel: false)
-                }
-                .padding(.horizontal, style.metric(8))
-            } else {
-                composerActions(includesModel: true)
-                    .padding(.horizontal, style.metric(8))
-            }
+            actionTray
         }
+    }
+
+    private var actionTray: some View {
+        VStack(alignment: .leading, spacing: style.metric(2)) {
+            if textSize.isAccessibilitySize { modelControl }
+            composerActions(includesModel: !textSize.isAccessibilitySize)
+        }
+        .padding(.horizontal, style.metric(4))
+        .background(style.composerActions, in: GlassContour(radius: style.controlRadius))
+        .padding(.horizontal, style.metric(5))
     }
 
     private func composerActions(includesModel: Bool) -> some View {
@@ -189,7 +189,8 @@ struct GlassComposer: View {
         ) {
             if generating { model.stop() }
             else {
-                if model.officialDestination != nil { focused.wrappedValue = false }
+                guard model.canSend, !loadingPhotos else { return }
+                focused.wrappedValue = false
                 if model.preferences.haptics { UIImpactFeedbackGenerator(style: .soft).impactOccurred() }
                 model.send()
             }

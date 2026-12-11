@@ -5,6 +5,7 @@ import UIKit
 
 struct TranscriptView: View {
     @ObservedObject var model: WorkspaceModel
+    let dismissKeyboard: () -> Void
     @Environment(\.workspaceStyle) private var style
     @State private var following = true
     @State private var viewportHeight: CGFloat = 0
@@ -40,6 +41,8 @@ struct TranscriptView: View {
                     .padding(.horizontal, style.gutter)
                     .padding(.top, style.metric(14))
                     .padding(.bottom, style.metric(5))
+                    .frame(minHeight: viewport.size.height, alignment: .top)
+                    .background { TranscriptKeyboardTarget(dismiss: dismissKeyboard) }
                 }
                 .coordinateSpace(name: "transcript")
                 .accessibilityIdentifier("transcriptViewport")
@@ -91,6 +94,17 @@ struct TranscriptView: View {
                 }
             }
         }
+    }
+}
+
+struct TranscriptKeyboardTarget: View {
+    let dismiss: () -> Void
+
+    var body: some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .onTapGesture(perform: dismiss)
+            .accessibilityHidden(true)
     }
 }
 
@@ -196,6 +210,7 @@ private struct MessageView: View {
             } else if !message.text.isEmpty {
                 if message.role == .assistant {
                     MarkdownView(text: message.text, config: workspaceMarkdown(style, textScale: markdownScale))
+                        .id(style.dark)
                         .safeMessageLinks()
                         .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
@@ -294,6 +309,7 @@ private struct LiveMessage: View {
                 source: MarkdownUpdates(snapshots: response.snapshots),
                 config: workspaceMarkdown(style, textScale: markdownScale, animate: !reduceMotion)
             )
+                .id(style.dark)
                 .safeMessageLinks()
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -318,7 +334,7 @@ private func workspaceMarkdown(_ style: WorkspaceStyle, textScale: CGFloat, anim
     let inline = MarkdownRenderConfig.defaultInlineStyle
     let table = MarkdownRenderConfig.defaultTableStyle
     let code = CodeBlockConfig.default
-    let accent = Color(hex: style.dark ? 0xAFCBFF : 0x174A91)
+    let accent = style.linkText
     let divider = style.secondary.opacity(0.55)
     return MarkdownRenderConfig(
         shouldAnimateText: animate,

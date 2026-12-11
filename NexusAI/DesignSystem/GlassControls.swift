@@ -13,7 +13,7 @@ struct GlassPress: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.975 : 1)
             .brightness(configuration.isPressed ? 0.12 : 0)
-            .opacity(enabled ? 1 : 0.48)
+            .opacity(enabled ? 1 : 0.63)
             .animation(reduceMotion ? nil : GlassTokens.motion, value: configuration.isPressed)
     }
 }
@@ -275,7 +275,7 @@ struct GlassSheet<Content: View>: View {
             }
             .foregroundStyle(style.text)
             .tint(style.text)
-            .preferredColorScheme(style.dark ? .dark : .light)
+            .environment(\.colorScheme, style.dark ? .dark : .light)
         )
     }
 
@@ -344,7 +344,7 @@ struct GlassActionRow: View {
                 Image(systemName: "chevron.right").workspaceFont(.caption2, weight: .semibold).accessibilityHidden(true)
             }
             .workspaceFont(.subheadline, weight: .medium)
-            .foregroundStyle(destructive ? (style.dark ? Color(hex: 0xFFAAA5) : Color(hex: 0x942F27)) : style.text)
+            .foregroundStyle(destructive ? style.errorText : style.text)
             .frame(minHeight: style.control)
             .contentShape(Rectangle())
         }

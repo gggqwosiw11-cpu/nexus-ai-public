@@ -24,23 +24,30 @@ final class WorkspaceRepository {
 
     convenience init(directory: URL, inMemory: Bool = false) throws {
         try self.init(directory: directory, coordinator: Self.makeCoordinator(directory: directory, inMemory: inMemory))
+        try Self.recoverInterruptedMessages(in: context)
+        try Self.removeOrphans(in: context, directory: attachmentsDirectory)
     }
 
     static func open(directory: URL, inMemory: Bool) async throws -> WorkspaceRepository {
         let coordinator = try await Task.detached(priority: .userInitiated) {
-            try Self.makeCoordinator(directory: directory, inMemory: inMemory)
+            let coordinator = try Self.makeCoordinator(directory: directory, inMemory: inMemory)
+            let maintenance = NSManagedObjectContext(concurrencyType: .privateQueueConcurrencyType)
+            maintenance.persistentStoreCoordinator = coordinator
+            try maintenance.performAndWait {
+                try Self.recoverInterruptedMessages(in: maintenance)
+                try Self.removeOrphans(in: maintenance, directory: directory.appendingPathComponent("Attachments", isDirectory: true))
+            }
+            return coordinator
         }.value
         try Task.checkCancellation()
-        return try WorkspaceRepository(directory: directory, coordinator: coordinator)
+        return WorkspaceRepository(directory: directory, coordinator: coordinator)
     }
 
-    private init(directory: URL, coordinator: NSPersistentStoreCoordinator) throws {
+    private init(directory: URL, coordinator: NSPersistentStoreCoordinator) {
         self.directory = directory
         attachmentsDirectory = directory.appendingPathComponent("Attachments", isDirectory: true)
         context = NSManagedObjectContext(concurrencyType: .mainQueueConcurrencyType)
         context.persistentStoreCoordinator = coordinator
-        try recoverInterruptedMessages()
-        try removeOrphans()
     }
 
     private nonisolated static func makeCoordinator(directory: URL, inMemory: Bool) throws -> NSPersistentStoreCoordinator {
@@ -297,23 +304,37 @@ final class WorkspaceRepository {
         }
     }
 
-    private func recoverInterruptedMessages() throws {
+    private nonisolated static func recoverInterruptedMessages(in context: NSManagedObjectContext) throws {
         let request = NSFetchRequest<NSManagedObject>(entityName: "Message")
         request.predicate = NSPredicate(format: "status == %@", GenerationStatus.generating.rawValue)
-        try transaction {
-            for record in try context.fetch(request) {
-                var message = try read(Message.self, from: record)
-                message.status = .interrupted
-                record.setValue(message.status.rawValue, forKey: "status")
-                record.setValue(try encoder.encode(message), forKey: "payload")
-            }
+        let decoder = JSONDecoder()
+        let encoder = JSONEncoder()
+        for record in try context.fetch(request) {
+            var message = try read(Message.self, from: record, decoder: decoder)
+            message.status = .interrupted
+            record.setValue(message.status.rawValue, forKey: "status")
+            record.setValue(try encoder.encode(message), forKey: "payload")
         }
+        if context.hasChanges { try context.save() }
     }
 
     private func removeOrphans() throws {
-        let live = try Set(all("Attachment").map { try read(Attachment.self, from: $0).filename })
-        let files = try FileManager.default.contentsOfDirectory(at: attachmentsDirectory, includingPropertiesForKeys: nil)
-        for file in files where file.pathExtension == "jpg" && !live.contains(file.lastPathComponent) {
+        try Self.removeOrphans(in: context, directory: attachmentsDirectory)
+    }
+
+    private nonisolated static func removeOrphans(in context: NSManagedObjectContext, directory: URL) throws {
+        let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "jpg" }
+        guard !files.isEmpty else { return }
+        let request = NSFetchRequest<NSDictionary>(entityName: "Attachment")
+        request.resultType = .dictionaryResultType
+        request.propertiesToFetch = ["payload"]
+        let decoder = JSONDecoder()
+        let live = try Set(context.fetch(request).map { record in
+            guard let data = record["payload"] as? Data else { throw WorkspaceError.missingRecord }
+            return try decoder.decode(Attachment.self, from: data).filename
+        })
+        for file in files where !live.contains(file.lastPathComponent) {
             try FileManager.default.removeItem(at: file)
         }
     }
@@ -330,6 +351,11 @@ final class WorkspaceRepository {
     }
 
     private func read<Value: Decodable>(_ type: Value.Type, from record: NSManagedObject) throws -> Value {
+        try Self.read(type, from: record, decoder: decoder)
+    }
+
+    private nonisolated static func read<Value: Decodable>(_ type: Value.Type, from record: NSManagedObject,
+                                                          decoder: JSONDecoder) throws -> Value {
         guard let data = record.value(forKey: "payload") as? Data else { throw WorkspaceError.missingRecord }
         return try decoder.decode(type, from: data)
     }

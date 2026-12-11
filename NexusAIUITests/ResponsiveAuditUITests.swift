@@ -34,11 +34,38 @@ final class ResponsiveAuditUITests: XCTestCase {
 
     func testRepeatedColdLaunchesReachChat() {
         let app = XCUIApplication()
-        app.launchArguments += ["--ui-testing", "-AppleLanguages", "(en)"]
-        for _ in 0..<2 {
+        app.launchArguments += ["-AppleLanguages", "(en)"]
+        for attempt in 1...2 {
+            let start = ProcessInfo.processInfo.systemUptime
             app.launch()
             XCTAssertTrue(app.buttons["openWorkspace"].waitForExistence(timeout: 12))
+            let elapsed = ProcessInfo.processInfo.systemUptime - start
+            let timing = XCTAttachment(string: String(format: "Launch to workspace: %.3f s", elapsed))
+            timing.name = "Cold launch \(attempt)"
+            timing.lifetime = .keepAlways
+            add(timing)
             app.terminate()
+        }
+    }
+
+    func testThemeSwitchUpdatesWorkspaceWithoutRelaunch() {
+        let app = XCUIApplication()
+        app.launchArguments += ["--ui-testing", "--ui-testing-chat", "-AppleLanguages", "(en)"]
+        app.launch()
+
+        let header = app.buttons["openWorkspace"]
+        XCTAssertTrue(header.waitForExistence(timeout: 8))
+        for theme in ["Light", "Dark"] {
+            header.tap()
+            app.buttons["workspaceSettings"].tap()
+            app.buttons["Appearance"].tap()
+            app.buttons[theme].tap()
+            XCTAssertEqual(app.buttons["Appearance"].value as? String, theme)
+            screenshot("settings-\(theme)", app)
+            app.buttons["Done"].tap()
+            XCTAssertTrue(app.buttons["modelSelector"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["assistantMessageOptions"].exists)
+            screenshot("chat-\(theme)", app)
         }
     }
 

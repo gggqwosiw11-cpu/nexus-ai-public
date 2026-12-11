@@ -47,11 +47,11 @@ struct CustomProviderEditor: View {
                         GlassToggle(title: "Custom headers and parameters", isOn: $advanced)
                         if advanced { advancedFields }
                     }
-                    if let error { Text(error).workspaceFont(.footnote).foregroundStyle(Color.red).accessibilityIdentifier("customProviderError") }
+                    if let error { Text(error).workspaceFont(.footnote).foregroundStyle(style.errorText).accessibilityIdentifier("customProviderError") }
                     GlassButton(title: "Save Provider", symbol: "checkmark") { save() }
                     if existing {
                         GlassActionRow(title: "Delete Provider", symbol: "trash") { showDelete = true }
-                            .foregroundStyle(Color.red)
+                            .foregroundStyle(style.errorText)
                     }
                 }
                 .disabled(busy || !loaded)

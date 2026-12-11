@@ -109,6 +109,7 @@ struct WorkspaceView: View {
         }
         .sheet(item: $model.displayedHandoff) { ExternalHandoffView(model: model, presentation: $0) }
         .environment(\.workspaceStyle, style)
+        .environment(\.colorScheme, colorScheme ?? systemScheme)
         .environment(\.locale, model.preferences.language == "system" ? .current : Locale(identifier: model.preferences.language))
         .preferredColorScheme(colorScheme)
         .workspaceErrors(model, enabled: sheet == nil && model.displayedHandoff == nil)
@@ -142,8 +143,11 @@ struct WorkspaceView: View {
             .padding(.bottom, style.metric(8))
 
             Group {
-                if model.messages.isEmpty { emptyState }
-                else { TranscriptView(model: model) }
+                if model.messages.isEmpty {
+                    emptyState.background { TranscriptKeyboardTarget(dismiss: dismissKeyboard) }
+                } else {
+                    TranscriptView(model: model, dismissKeyboard: dismissKeyboard)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
@@ -157,7 +161,7 @@ struct WorkspaceView: View {
             }
             .padding(.horizontal, style.gutter)
             .padding(.top, style.metric(5))
-            .padding(.bottom, composerFocused ? 0 : style.metric(4))
+            .padding(.bottom, style.metric(4))
             .opacity(attachmentPanelDraft == nil ? 1 : 0)
         }
     }
@@ -209,6 +213,10 @@ struct WorkspaceView: View {
         }
         .padding(.horizontal, style.gutter)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func dismissKeyboard() {
+        if composerFocused { composerFocused = false }
     }
 
     private func toggleDrawer(_ value: Bool) {

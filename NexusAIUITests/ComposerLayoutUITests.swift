@@ -36,4 +36,37 @@ final class ComposerLayoutUITests: XCTestCase {
         XCTAssertTrue(option.waitForExistence(timeout: 8))
         XCTAssertTrue(option.label.contains("for compact composer layout"))
     }
+
+    func testBlankTranscriptTapPreservesDraftAndSendDismissesKeyboard() {
+        let app = XCUIApplication()
+        app.launchArguments += ["--ui-testing", "--ui-testing-chat", "--ui-testing-native-send", "-AppleLanguages", "(en)"]
+        app.launch()
+
+        let transcript = app.scrollViews["transcriptViewport"]
+        XCTAssertTrue(transcript.waitForExistence(timeout: 10))
+        let field = app.textFields["messageInput"].firstMatch
+        let composer = field.exists ? field : app.textViews["messageInput"].firstMatch
+        let keyboard = app.keyboards.firstMatch
+
+        composer.tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        composer.typeText("Fixture native prompt")
+        transcript.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.7)).tap()
+        let dismissed = NSPredicate(format: "exists == false")
+        expectation(for: dismissed, evaluatedWith: keyboard)
+        waitForExpectations(timeout: 5)
+        XCTAssertEqual(composer.value as? String, "Fixture native prompt")
+
+        composer.tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        app.buttons["Send message"].tap()
+        expectation(for: dismissed, evaluatedWith: keyboard)
+        waitForExpectations(timeout: 5)
+        XCTAssertEqual(app.staticTexts.matching(identifier: "Fixture native prompt").count, 1)
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Fixture native reply"))
+            .firstMatch.waitForExistence(timeout: 8))
+        app.buttons["assistantMessageOptions"].lastMatch.tap()
+        XCTAssertTrue(app.buttons["Copy message"].waitForExistence(timeout: 5))
+    }
+
 }

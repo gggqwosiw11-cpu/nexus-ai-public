@@ -96,7 +96,7 @@ struct ExternalHandoffView: View {
                         GlassButton(title: "Confirm Import", symbol: "checkmark") { finish(response: response) }
                             .disabled(response.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
-                    if let failure { Text(failure).workspaceFont(.footnote).foregroundStyle(Color.red) }
+                    if let failure { Text(failure).workspaceFont(.footnote).foregroundStyle(style.errorText) }
                     GlassActionRow(title: "Return to Nexus AI", symbol: "arrow.uturn.backward") { model.displayedHandoff = nil }
                     GlassActionRow(title: "Cancel Session", symbol: "xmark.circle") { confirmCancel = true }
                 }

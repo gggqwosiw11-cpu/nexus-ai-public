@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        phone: [large]
+        phone: [standard, compact]
     runs-on: macos-26-intel
     timeout-minutes: 70
     env:
@@ -45,6 +45,8 @@ jobs:
                  -only-testing:NexusAIUITests/WorkspaceUITests/testLargestTextKeepsComposerControlsReachable)
           if [[ "${{ matrix.phone }}" == "standard" ]]; then
             tests+=(-only-testing:NexusAITests
+                    -only-testing:NexusAIUITests/ChatReadabilityUITests
+                    -only-testing:NexusAIUITests/WorkspaceUITests/testScaleAndKeyboardKeepDraft
                     -only-testing:NexusAIUITests/WorkspaceUITests/testCameraShowsUnavailableStateOnSimulator
                     -only-testing:NexusAIUITests/WorkspaceUITests/testOfficialGeminiHandoffCopiesAndImportsResponse
                     -only-testing:NexusAIUITests/WorkspaceUITests/testChatSettingsPreviewsAndSelectsPreset
@@ -62,24 +64,14 @@ jobs:
         with:
           name: NexusAI-Screenshots-${{ matrix.phone }}
           path: build/screenshots
-      - name: Record two fresh launches
-        if: always() && !cancelled() && matrix.phone == 'standard'
+
+      - name: Export startup timings
+        if: always() && !cancelled()
         run: |
-          device=$(xcrun simctl list devices booted -j | python3 -c 'import json,sys; print(next(d["udid"] for group in json.load(sys.stdin)["devices"].values() for d in group if d["name"] == "iPhone 17"))')
-          bundle=io.github.gggqwosiw11cpu.nexusai
-          mkdir -p build/launch
-          for n in 1 2; do
-            xcrun simctl terminate "$device" "$bundle" || true
-            xcrun simctl io "$device" recordVideo --codec=h264 "build/launch/cold-launch-$n.mp4" &
-            recorder=$!
-            sleep 1
-            xcrun simctl launch "$device" "$bundle" --ui-testing
-            sleep 4
-            kill -INT "$recorder"
-            wait "$recorder" || true
-          done
+          mkdir -p build/startup
+          xcrun simctl spawn booted log show --last 30m --predicate 'subsystem == "NexusAI" AND category == "Startup"' > build/startup/timings.txt
       - uses: actions/upload-artifact@v5
-        if: always() && !cancelled() && matrix.phone == 'standard'
+        if: always() && !cancelled()
         with:
-          name: NexusAI-Cold-Launch
-          path: build/launch/
+          name: NexusAI-Startup-${{ matrix.phone }}
+          path: build/startup/timings.txt

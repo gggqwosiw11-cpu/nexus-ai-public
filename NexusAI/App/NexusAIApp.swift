@@ -1,3 +1,4 @@
+import OSLog
 import SwiftUI
 import UIKit
 
@@ -22,8 +23,8 @@ private struct WorkspaceRoot: View {
     @State private var model: WorkspaceModel?
     @State private var failure: String?
     @State private var showingLaunch = true
-    @State private var launchShownEnough = false
     @State private var opening = false
+    private static let logger = Logger(subsystem: "NexusAI", category: "Startup")
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -49,27 +50,23 @@ private struct WorkspaceRoot: View {
         .accessibilityHidden(showingLaunch)
         .overlay {
             if showingLaunch {
-                NexusLaunchView(reduceMotion: reduceMotion) {
-                    launchShownEnough = true
-                    finishLaunchIfReady()
-                }
+                NexusLaunchView(reduceMotion: reduceMotion)
                     .allowsHitTesting(false)
                     .transition(.opacity)
             }
         }
         .task {
             guard showingLaunch else { return }
-            await Task.yield()
-            guard !Task.isCancelled else { return }
+            let started = ProcessInfo.processInfo.systemUptime
             await open()
-            finishLaunchIfReady()
-        }
-    }
-
-    private func finishLaunchIfReady() {
-        guard showingLaunch, launchShownEnough, model != nil || failure != nil else { return }
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
-            showingLaunch = false
+            guard !Task.isCancelled, model != nil || failure != nil else { return }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+                showingLaunch = false
+            }
+            if model != nil {
+                let elapsed = Int((ProcessInfo.processInfo.systemUptime - started) * 1000)
+                Self.logger.notice("Workspace ready in \(elapsed, privacy: .public) ms")
+            }
         }
     }
 
@@ -110,10 +107,19 @@ private struct WorkspaceRoot: View {
             let planEnabled = false
             let planDiagnostics: PlanDiagnostics? = nil
             #endif
+            var providers: [any AIProvider] = [
+                OpenAIProvider(transport: HTTPProviderTransport(checksOpenAIStreamBody: true)),
+                AnthropicProvider(transport: transport), GeminiProvider(transport: transport)
+            ]
+            var credentialStore: any CredentialStore = credentials
+            #if DEBUG
+            if testing, ProcessInfo.processInfo.arguments.contains("--ui-testing-native-send") {
+                providers = [UITestProvider()]
+                credentialStore = UITestCredentials()
+            }
+            #endif
             model = try WorkspaceModel(
-                repository: storage, credentials: credentials,
-                providers: [OpenAIProvider(transport: HTTPProviderTransport(checksOpenAIStreamBody: true)),
-                            AnthropicProvider(transport: transport), GeminiProvider(transport: transport)],
+                repository: storage, credentials: credentialStore, providers: providers,
                 chatGPT: ChatGPTSession(enabled: planEnabled, storage: credentials, service: OpenAIChatGPTAuthService()),
                 chatGPTProvider: OpenAIProvider(transport: HTTPProviderTransport(planUsage: true, planDiagnostics: planDiagnostics),
                                                planUsage: true, planDiagnostics: planDiagnostics),
@@ -204,3 +210,26 @@ private struct WorkspaceRoot: View {
     }
     #endif
 }
+
+#if DEBUG
+private struct UITestCredentials: CredentialStore {
+    func key(for provider: ProviderID) throws -> String? { provider == .openAI ? "fixture" : nil }
+    func set(_ key: String, for provider: ProviderID) throws {}
+    func remove(_ provider: ProviderID) throws {}
+}
+
+private struct UITestProvider: AIProvider {
+    let id = ProviderID.openAI
+
+    func availableModels(_ key: String) async throws -> [AIModel] { [] }
+
+    func sendMessage(_ request: ChatRequest, key: String, emit: (GenerationEvent) -> Void) async throws {
+        emit(.text("Fixture native reply"))
+        emit(.completed)
+    }
+
+    func streamMessage(_ request: ChatRequest, key: String, emit: (GenerationEvent) -> Void) async throws {
+        try await sendMessage(request, key: key, emit: emit)
+    }
+}
+#endif

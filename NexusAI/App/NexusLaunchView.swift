@@ -3,90 +3,42 @@ import SwiftUI
 
 struct NexusLaunchView: View {
     let reduceMotion: Bool
-    let minimumShown: () -> Void
     @Environment(\.scenePhase) private var scenePhase
     @State private var playback: LaunchGIF?
-    @State private var decoded = false
-    @State private var exposure = LaunchExposure()
+    @State private var playbackStart: Date?
 
     private static let asset = Bundle.main.url(forResource: "Refined", withExtension: "gif")
 
     var body: some View {
         ZStack {
             Color("LaunchBackground").ignoresSafeArea()
-            TimelineView(.animation(paused: scenePhase != .active)) { _ in
-                let elapsed = exposure.elapsed(at: ProcessInfo.processInfo.systemUptime)
-                let ready = scenePhase == .active
-                    && exposure.hasShownMinimum(elapsed: elapsed, animated: !reduceMotion && playback != nil)
-                Group {
-                    if !reduceMotion, let playback {
-                        picture(playback.frame(at: elapsed))
-                    } else {
-                        Image("LaunchPoster")
-                            .resizable()
-                            .scaledToFit()
-                    }
+            if !reduceMotion, let playback, let playbackStart {
+                TimelineView(.animation(paused: scenePhase != .active)) { context in
+                    Image(decorative: playback.frame(at: context.date.timeIntervalSince(playbackStart)), scale: 1)
+                        .resizable()
+                        .scaledToFit()
                 }
-                .onChange(of: ready) { if $0 { minimumShown() } }
+            } else {
+                Image("LaunchPoster")
+                    .resizable()
+                    .scaledToFit()
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Opening Nexus AI")
-        .onAppear { updateExposure() }
-        .onChange(of: reduceMotion) { _ in
-            exposure = LaunchExposure()
-            updateExposure()
-        }
-        .onChange(of: decoded) { _ in updateExposure() }
-        .onChange(of: scenePhase) { _ in updateExposure() }
         .task(id: reduceMotion) {
-            guard !reduceMotion, !decoded else { return }
-            guard let url = Self.asset else { decoded = true; return }
-            let decoder = Task.detached(priority: .userInitiated) { LaunchGIF(url: url) }
+            guard !reduceMotion, playback == nil, let url = Self.asset else { return }
+            let decoder = Task.detached(priority: .utility) { LaunchGIF(url: url) }
             let animation = await withTaskCancellationHandler {
                 await decoder.value
             } onCancel: {
                 decoder.cancel()
             }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, let animation else { return }
             playback = animation
-            decoded = true
+            playbackStart = Date()
         }
-    }
-
-    private func updateExposure() {
-        exposure.setActive(scenePhase == .active && (reduceMotion || decoded),
-                           at: ProcessInfo.processInfo.systemUptime)
-    }
-
-    private func picture(_ frame: CGImage) -> some View {
-        Image(decorative: frame, scale: 1)
-            .resizable()
-            .scaledToFit()
-    }
-
-}
-
-struct LaunchExposure {
-    private var accumulated = 0.0
-    private var activeSince: TimeInterval?
-
-    mutating func setActive(_ active: Bool, at time: TimeInterval) {
-        if active {
-            if activeSince == nil { activeSince = time }
-        } else {
-            accumulated = elapsed(at: time)
-            activeSince = nil
-        }
-    }
-
-    func elapsed(at time: TimeInterval) -> TimeInterval {
-        accumulated + (activeSince.map { max(0, time - $0) } ?? 0)
-    }
-
-    func hasShownMinimum(elapsed: TimeInterval, animated: Bool) -> Bool {
-        elapsed >= (animated ? 0.85 : 0.25)
     }
 }
 
