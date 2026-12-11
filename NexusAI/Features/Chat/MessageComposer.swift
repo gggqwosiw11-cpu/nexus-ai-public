@@ -29,13 +29,11 @@ struct GlassComposer: View {
                     .padding(.horizontal, style.metric(12))
             }
         }
-        .padding(.bottom, style.metric(4))
         .background {
             GlassSurface(material: .clear, radius: style.panelRadius,
                          reflectionStrength: focused.wrappedValue ? 0.70 : 0.42)
-                .animation(reduceMotion ? nil : GlassTokens.motion, value: focused.wrappedValue)
+                .animation(reduceMotion ? nil : GlassTokens.contentMotion, value: focused.wrappedValue)
         }
-        .animation(reduceMotion ? nil : GlassTokens.motion, value: model.images.count)
         .onChange(of: attachmentSource) { source in
             guard let source else { return }
             startAttachment(source)
@@ -68,51 +66,57 @@ struct GlassComposer: View {
 
     private var inputSurface: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if !model.images.isEmpty { thumbnails }
+            if !model.images.isEmpty {
+                thumbnails
+                    .transition(reduceMotion ? .identity : .opacity)
+            }
             if !model.images.isEmpty && model.officialDestination != nil {
                 Text("Attached images stay in Nexus AI.")
-                    .workspaceFont(.caption2).foregroundStyle(style.secondary).padding(.horizontal, 12).padding(.top, 8)
+                    .workspaceFont(.caption2).foregroundStyle(style.secondary)
+                    .padding(.horizontal, style.metric(14)).padding(.top, style.metric(5))
             }
-            TextField("Message", text: $model.draft, prompt: Text("Message").foregroundColor(style.secondary.opacity(0.9)), axis: .vertical)
-                .textFieldStyle(.plain)
-                .workspaceFont(.body)
-                .lineLimit(1...(textSize.isAccessibilitySize && focused.wrappedValue ? 2 : 5))
-                .submitLabel(.return)
-                .focused(focused)
-                .accessibilityIdentifier("messageInput")
-                .padding(.horizontal, style.metric(16))
-                .padding(.top, style.metric(10))
-                .padding(.bottom, style.metric(4))
-            actionTray
-        }
-    }
-
-    private var actionTray: some View {
-        composerActions
+            HStack(spacing: style.metric(7)) {
+                attachmentPicker
+                Rectangle()
+                    .fill(style.text.opacity(style.dark ? 0.20 : 0.17))
+                    .frame(width: 1, height: style.metric(28))
+                    .accessibilityHidden(true)
+                TextField("Message", text: $model.draft, prompt: Text("Message").foregroundColor(style.secondary.opacity(0.9)), axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .workspaceFont(.body)
+                    .lineLimit(1...(textSize.isAccessibilitySize && focused.wrappedValue ? 2 : 5))
+                    .submitLabel(.return)
+                    .focused(focused)
+                    .accessibilityIdentifier("messageInput")
+                    .frame(minHeight: style.control, alignment: .center)
+                sendControl
+            }
             .padding(.horizontal, style.metric(4))
-            .background(style.composerActions, in: GlassContour(radius: style.controlRadius))
-            .padding(.horizontal, style.metric(5))
-    }
-
-    private var composerActions: some View {
-        HStack(spacing: style.metric(4)) {
-            attachmentPicker
-            Spacer(minLength: 0)
-            if loadingPhotos { ProgressView().controlSize(.small).accessibilityLabel("Preparing images") }
-            sendControl
+            .padding(.vertical, style.metric(4))
         }
+        .animation(reduceMotion || model.activeGeneration != nil ? nil : GlassTokens.panelMotion, value: model.images.count)
     }
 
     private var attachmentPicker: some View {
         Button(action: openAttachments) {
-            Image(systemName: "plus")
-                .font(.system(size: style.metric(14), weight: .semibold))
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
+            ZStack {
+                GlassCardSurface(radius: style.metric(16))
+                    .frame(width: style.metric(32), height: style.metric(32))
+                if loadingPhotos {
+                    ProgressView().controlSize(.small).accessibilityLabel("Preparing images")
+                } else {
+                    Image(systemName: "plus")
+                        .font(.system(size: style.textSize(15, minimum: 13), weight: .semibold))
+                        .foregroundStyle(style.text)
+                }
+            }
+            .frame(width: style.control, height: style.control)
+            .contentShape(Circle())
         }
         .buttonStyle(GlassPress())
-        .accessibilityLabel("Attach images")
+        .accessibilityLabel(loadingPhotos ? "Preparing images" : "Attach images")
         .disabled(model.images.count >= ImagePreparation.maximumCount || loadingPhotos)
+        .animation(reduceMotion ? nil : GlassTokens.panelMotion, value: loadingPhotos)
     }
 
     @ViewBuilder private var sendControl: some View {
@@ -125,7 +129,7 @@ struct GlassComposer: View {
             symbol: generating ? "stop.fill" : "arrow.up",
             label: generating ? "Stop generation" : "Send message",
             filled: generating || model.canSend,
-            quiet: true
+            visualDiameter: style.metric(32)
         ) {
             if generating { model.stop() }
             else {

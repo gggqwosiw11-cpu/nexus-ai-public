@@ -19,7 +19,6 @@ struct WorkspaceStyle {
     var secondary: Color { Color(hex: dark ? 0xACACB5 : 0x595961) }
     var linkText: Color { Color(hex: dark ? 0xAFCBFF : 0x174A91) }
     var errorText: Color { Color(hex: dark ? 0xFFAAA5 : 0x942F27) }
-    var composerActions: Color { text.opacity(dark ? 0.065 : 0.055) }
     var pressed: Color { Color(hex: dark ? 0x242429 : 0xE5E5EA) }
 }
 

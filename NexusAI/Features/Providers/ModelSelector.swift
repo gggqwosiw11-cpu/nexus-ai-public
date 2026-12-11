@@ -209,12 +209,10 @@ struct HeaderModelSelector: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: style.metric(6)) {
-                ProviderBadge(provider: model.draftProvider, custom: model.draftCustomProvider != nil, compact: true)
-                    .fixedSize()
                 Text("\(providerName) · \(selectedModel)")
-                    .workspaceFont(.footnote, weight: .semibold)
+                    .workspaceFont(.body, weight: .medium)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+                    .minimumScaleFactor(0.82)
                     .truncationMode(.tail)
                     .accessibilityIdentifier("headerModelName")
                 Image(systemName: "chevron.down")
@@ -222,11 +220,11 @@ struct HeaderModelSelector: View {
                     .fixedSize()
                     .accessibilityHidden(true)
             }
-            .padding(.horizontal, style.metric(9))
-            .frame(minHeight: 44)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(GlassContour(radius: style.controlRadius))
-            .background { GlassCardSurface(radius: style.controlRadius, selected: true) }
+            .padding(.horizontal, style.metric(12))
+            .padding(.vertical, style.metric(5))
+            .background { GlassCardSurface(radius: 22, selected: true) }
+            .frame(minHeight: style.control, alignment: .leading)
+            .contentShape(GlassContour(radius: 22))
         }
         .buttonStyle(GlassPress())
         .accessibilityIdentifier("modelSelector")
@@ -239,15 +237,14 @@ struct HeaderModelSelector: View {
 struct ProviderBadge: View {
     let provider: ProviderID
     var custom = false
-    var compact = false
     @Environment(\.workspaceStyle) private var style
 
     var body: some View {
         Image(systemName: glyph)
-            .font(.system(size: compact ? style.textSize(14, minimum: 11) : style.metric(16), weight: .medium))
+            .font(.system(size: style.metric(16), weight: .medium))
             .foregroundStyle(style.text)
-            .frame(width: compact ? nil : style.metric(34), height: compact ? nil : style.metric(34))
-            .background { if !compact { GlassCardSurface(radius: 11, selected: true) } }
+            .frame(width: style.metric(34), height: style.metric(34))
+            .background { GlassCardSurface(radius: 11, selected: true) }
             .accessibilityHidden(true)
     }
 

@@ -1,7 +1,7 @@
 import XCTest
 
 final class ComposerLayoutUITests: XCTestCase {
-    func testModelSelectorIsInHeaderAndDraftCanGrow() {
+    func testModelSelectorBelowHeaderAndDraftCanGrow() {
         let app = XCUIApplication()
         app.launchArguments += ["--ui-testing", "--ui-testing-chat", "--ui-testing-long-model", "-AppleLanguages", "(en)"]
         app.launch()
@@ -12,9 +12,9 @@ final class ComposerLayoutUITests: XCTestCase {
         let attach = app.buttons["Attach images"]
         let send = app.buttons["Send message"]
         XCTAssertGreaterThanOrEqual(model.frame.height, 43.99)
-        XCTAssertLessThanOrEqual(model.frame.height, 46)
         let workspace = app.buttons["openWorkspace"]
-        XCTAssertLessThanOrEqual(workspace.frame.maxX, model.frame.minX + 1)
+        XCTAssertLessThanOrEqual(workspace.frame.maxY, model.frame.minY + 1)
+        XCTAssertLessThanOrEqual(abs(workspace.frame.minX - model.frame.minX), 16)
         XCTAssertLessThan(model.frame.minX, app.windows.firstMatch.frame.midX)
         XCTAssertLessThan(model.frame.maxY, attach.frame.minY)
         XCTAssertEqual(attach.frame.midY, send.frame.midY, accuracy: 1)
@@ -24,6 +24,9 @@ final class ComposerLayoutUITests: XCTestCase {
 
         let field = app.textFields["messageInput"].firstMatch
         let composer = field.exists ? field : app.textViews["messageInput"].firstMatch
+        XCTAssertLessThanOrEqual(attach.frame.maxX, composer.frame.minX + 1)
+        XCTAssertLessThanOrEqual(composer.frame.maxX, send.frame.minX + 1)
+        XCTAssertEqual(composer.frame.midY, attach.frame.midY, accuracy: 3)
         composer.tap()
         let keyboard = app.keyboards.firstMatch
         if !keyboard.waitForExistence(timeout: 3) { composer.tap() }
@@ -40,6 +43,33 @@ final class ComposerLayoutUITests: XCTestCase {
         let option = app.buttons["model-option-swift-fixture"]
         XCTAssertTrue(option.waitForExistence(timeout: 8))
         XCTAssertTrue(option.label.contains("for compact composer layout"))
+    }
+
+    func testEmptyChatReferenceLayout() {
+        let app = XCUIApplication()
+        app.launchArguments += ["--ui-testing", "-AppleLanguages", "(en)"]
+        app.launch()
+
+        let title = app.staticTexts["Nexus AI"]
+        let model = app.buttons["modelSelector"]
+        let connect = app.buttons["connectProvider"]
+        let heading = app.staticTexts["Start a conversation"]
+        let attach = app.buttons["Attach images"]
+        let send = app.buttons["Send message"]
+        XCTAssertTrue(connect.waitForExistence(timeout: 10))
+        let window = app.windows.firstMatch.frame
+        XCTAssertEqual(title.frame.midX, window.midX, accuracy: 2)
+        XCTAssertLessThan(title.frame.maxY, model.frame.minY)
+        XCTAssertLessThan(model.frame.width, window.width * 0.8)
+        XCTAssertLessThan(model.frame.maxY, heading.frame.minY)
+        XCTAssertLessThan(heading.frame.maxY, connect.frame.minY)
+        XCTAssertLessThan(connect.frame.maxY, attach.frame.minY)
+        XCTAssertEqual(attach.frame.midY, send.frame.midY, accuracy: 1)
+
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "chat-empty-reference"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
     }
 
     func testBlankTranscriptTapPreservesDraftAndSendDismissesKeyboard() {

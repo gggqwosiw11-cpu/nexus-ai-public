@@ -272,7 +272,7 @@ struct GlassDrawer: View {
                 GlassActionRow(title: archiveTitle(conversation), symbol: "archivebox") { dismissMenu { toggleArchive(conversation) } }
                 GlassDivider()
                 GlassActionRow(title: "Move to project", symbol: "folder") {
-                    withAnimation(reduceMotion ? nil : GlassTokens.motion) { moveOptions.toggle() }
+                    withAnimation(reduceMotion ? nil : GlassTokens.drawerMotion) { moveOptions.toggle() }
                 }
                 if moveOptions {
                     projectRow(Text("Unassigned"), symbol: "tray", selected: conversation.projectID == nil) {

@@ -7,7 +7,13 @@ enum GlassTokens {
     static let controlRadius: CGFloat = 15
     static let cardRadius: CGFloat = 22
     static let panelRadius: CGFloat = 30
-    static let motion = Animation.easeInOut(duration: 0.22)
+    // Keep motion short and predictable so controls feel responsive without
+    // adding latency to the native keyboard, sheet, or loading transitions.
+    static let pressMotion = Animation.spring(response: 0.20, dampingFraction: 0.78)
+    static let panelMotion = Animation.spring(response: 0.30, dampingFraction: 0.88)
+    static let drawerMotion = Animation.spring(response: 0.36, dampingFraction: 0.90)
+    static let contentMotion = Animation.easeInOut(duration: 0.22)
+    // Compatibility alias for existing glass components during incremental UI work.
     static let shadowRadius: CGFloat = 20
 }
 

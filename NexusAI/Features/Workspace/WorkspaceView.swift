@@ -100,7 +100,7 @@ struct WorkspaceView: View {
             .coordinateSpace(name: "workspaceViewport")
             .simultaneousGesture(drawerGesture(width: drawerWidth))
         }
-        .animation(reduceMotion ? nil : GlassTokens.motion, value: attachmentPanelDraft != nil)
+        .animation(reduceMotion ? nil : GlassTokens.panelMotion, value: attachmentPanelDraft != nil)
         .transaction { if reduceMotion { $0.animation = nil } }
         .background { GlassBackground() }
         .foregroundStyle(style.text)
@@ -138,7 +138,7 @@ struct WorkspaceView: View {
 
     private var chatLayout: some View {
         VStack(spacing: 0) {
-            VStack(spacing: style.metric(6)) {
+            VStack(spacing: style.metric(8)) {
                 header
                 if composerFocused && showComposerScale {
                     GlassPanel(material: .clear) {
@@ -147,25 +147,29 @@ struct WorkspaceView: View {
                     .transition(.opacity)
                 }
             }
-            .padding(.horizontal, style.gutter)
+            .padding(.horizontal, style.metric(12))
             .padding(.top, style.metric(5))
             .padding(.bottom, style.metric(8))
 
             Group {
                 if model.messages.isEmpty {
-                    emptyState.background { TranscriptKeyboardTarget(dismiss: dismissKeyboard) }
+                    emptyState
+                        .background { TranscriptKeyboardTarget(dismiss: dismissKeyboard) }
+                        .transition(.opacity.combined(with: .scale(scale: 0.985)))
                 } else {
                     TranscriptView(model: model, dismissKeyboard: dismissKeyboard)
+                        .transition(.opacity)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
+            .animation(reduceMotion ? nil : GlassTokens.contentMotion, value: model.messages.isEmpty)
 
             GlassComposer(model: model, focused: $composerFocused, attachmentSource: $attachmentSource, openAttachments: {
                 composerFocused = false
                 attachmentPanelDraft = model.draftSessionID
             })
-            .padding(.horizontal, style.gutter)
+            .padding(.horizontal, style.metric(12))
             .padding(.top, style.metric(5))
             .padding(.bottom, style.metric(4))
             .opacity(attachmentPanelDraft == nil ? 1 : 0)
@@ -173,56 +177,83 @@ struct WorkspaceView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: style.metric(6)) {
-            GlassNavigationBar(title: Text(model.activeConversation?.title ?? "Nexus AI")) {
-                Color.clear.frame(width: style.control, height: style.control).accessibilityHidden(true)
-            } trailing: {
-                HStack(spacing: style.metric(5)) {
+        VStack(alignment: .leading, spacing: style.metric(8)) {
+            ZStack {
+                GlassSurface(material: .clear, radius: style.panelRadius)
+                Text(model.activeConversation?.title ?? "Nexus AI")
+                    .workspaceFont(.headline, weight: .semibold)
+                    .compactControlLabel()
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, headerActionReservation)
+                    .accessibilityAddTraits(.isHeader)
+
+                HStack(spacing: style.metric(4)) {
+                    GlassIconButton(symbol: "line.3.horizontal", label: "Open workspace",
+                                    visualDiameter: style.metric(30)) { toggleDrawer(true) }
+                        .accessibilityIdentifier("openWorkspace")
+                        .accessibilityFocused($voiceOverFocus, equals: .toolbar)
                     if composerFocused {
-                        GlassIconButton(symbol: "textformat.size", label: "Interface Scale", filled: showComposerScale) {
-                            withAnimation(reduceMotion ? nil : GlassTokens.motion) { showComposerScale.toggle() }
+                        GlassIconButton(symbol: "textformat.size", label: "Interface Scale", filled: showComposerScale,
+                                        visualDiameter: style.metric(30)) {
+                            withAnimation(reduceMotion ? nil : GlassTokens.panelMotion) { showComposerScale.toggle() }
                         }
                         .accessibilityIdentifier("composerScale")
                     }
-                    GlassIconButton(symbol: "slider.horizontal.3", label: "Chat settings") {
-                        composerFocused = false
+                    Spacer(minLength: 0)
+                    GlassIconButton(symbol: "slider.horizontal.3", label: "Chat settings",
+                                    visualDiameter: style.metric(30)) {
+                        dismissKeyboard()
                         sheet = .generation
                     }
                     .accessibilityIdentifier("chatSettings")
-                    GlassIconButton(symbol: "square.and.pencil", label: "New conversation") { model.newConversation() }
+                    GlassIconButton(symbol: "square.and.pencil", label: "New conversation",
+                                    visualDiameter: style.metric(30)) { model.newConversation() }
                 }
+                .padding(style.metric(4))
             }
+            .frame(height: max(style.metric(52), style.control + style.metric(8)))
 
-            HStack(spacing: style.metric(4)) {
-                GlassIconButton(symbol: "sidebar.left", label: "Open workspace") { toggleDrawer(true) }
-                    .accessibilityIdentifier("openWorkspace")
-                    .accessibilityFocused($voiceOverFocus, equals: .toolbar)
+            HStack {
                 HeaderModelSelector(model: model) {
                     dismissKeyboard()
                     sheet = .models
                 }
-                .frame(maxWidth: 250, alignment: .leading)
+                Spacer(minLength: 0)
             }
+            .padding(.leading, style.metric(2))
         }
     }
 
+    private var headerActionReservation: CGFloat { 2 * style.control + style.metric(12) }
+
     private var emptyState: some View {
         ViewThatFits(in: .vertical) {
-            VStack(spacing: 18) {
-                VStack(spacing: 19) {
-                    GlassPanel(material: .clear, radius: style.panelRadius) {
-                        NexusMark(size: 48)
-                            .frame(width: 87, height: 87)
-                    }
+            VStack(spacing: style.metric(14)) {
+                VStack(spacing: style.metric(14)) {
+                    NexusMark(size: style.metric(50))
+                        .frame(width: style.metric(82), height: style.metric(82))
+                        .background { GlassSurface(material: .clear, radius: style.metric(20)) }
                     Text("Start a conversation")
-                        .tracking(-0.9)
-                        .workspaceFont(.largeTitle, weight: .medium)
+                        .tracking(-0.6)
+                        .workspaceFont(.title2, weight: .semibold)
+                        .compactControlLabel()
                         .multilineTextAlignment(.center)
                         .accessibilityAddTraits(.isHeader)
                 }
                 if !model.connectedKeys.contains(model.draftProvider) {
-                    GlassButton(title: "Connect a provider", symbol: "link") { sheet = .settings }
-                        .accessibilityIdentifier("connectProvider")
+                    Button { sheet = .settings } label: {
+                        Label("Connect a provider", systemImage: "link")
+                            .workspaceFont(.subheadline, weight: .semibold)
+                            .compactControlLabel()
+                            .padding(.horizontal, style.metric(16))
+                            .frame(minHeight: style.metric(34))
+                            .background { GlassCardSurface(radius: style.metric(22)) }
+                            .frame(minHeight: 44)
+                            .contentShape(GlassContour(radius: 24))
+                    }
+                    .buttonStyle(GlassPress())
+                    .accessibilityIdentifier("connectProvider")
                 }
             }
             .padding(.vertical, 12)
@@ -269,7 +300,7 @@ struct WorkspaceView: View {
     private func toggleDrawer(_ value: Bool) {
         guard showDrawer != value else { return }
         if value { composerFocused = false }
-        withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.88)) {
+        withAnimation(reduceMotion ? nil : GlassTokens.drawerMotion) {
             showDrawer = value
         }
         if model.preferences.haptics { UISelectionFeedbackGenerator().selectionChanged() }

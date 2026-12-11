@@ -14,7 +14,7 @@ struct GlassPress: ButtonStyle {
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.975 : 1)
             .brightness(configuration.isPressed ? 0.12 : 0)
             .opacity(enabled ? 1 : 0.63)
-            .animation(reduceMotion ? nil : GlassTokens.motion, value: configuration.isPressed)
+            .animation(reduceMotion ? nil : GlassTokens.pressMotion, value: configuration.isPressed)
     }
 }
 
@@ -23,18 +23,20 @@ struct GlassIconButton: View {
     let label: LocalizedStringKey
     var filled = false
     var quiet = false
+    var visualDiameter: CGFloat? = nil
     var action: () -> Void
     @Environment(\.workspaceStyle) private var style
 
     var body: some View {
+        let diameter = visualDiameter ?? style.controlDiameter
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: style.textSize(quiet ? 14 : 16, minimum: 12), weight: .semibold))
-                .frame(width: style.controlDiameter, height: style.controlDiameter)
+                .frame(width: diameter, height: diameter)
                 .foregroundStyle(filled ? style.background : style.text)
                 .background {
                     if filled { Circle().fill(style.text) }
-                    else if !quiet { GlassCardSurface(radius: style.controlDiameter / 2) }
+                    else if !quiet { GlassCardSurface(radius: diameter / 2) }
                 }
                 .frame(width: style.control, height: style.control)
                 .contentShape(Rectangle())
@@ -94,7 +96,7 @@ struct GlassToggle: View {
 
     var body: some View {
         Button {
-            withAnimation(reduceMotion ? nil : GlassTokens.motion) { isOn.toggle() }
+            withAnimation(reduceMotion ? nil : GlassTokens.contentMotion) { isOn.toggle() }
         } label: {
             HStack(spacing: 12) {
                 Text(title).compactControlLabel()
@@ -174,14 +176,14 @@ struct GlassSelector<Value: Hashable>: View {
                 .padding(.horizontal, 12)
                 .background { GlassCardSurface(radius: style.controlRadius) }
                 .padding(.bottom, 8)
-                .transition(.opacity)
+                .transition(reduceMotion ? .identity : .opacity)
             }
         }
         .workspaceFont(.subheadline)
     }
 
     private func setExpanded(_ value: Bool) {
-        withAnimation(reduceMotion ? nil : GlassTokens.motion) { expanded = value }
+        withAnimation(reduceMotion ? nil : GlassTokens.contentMotion) { expanded = value }
     }
 }
 
@@ -206,7 +208,7 @@ struct GlassSegmentedControl<Value: Hashable>: View {
     @ViewBuilder private func buttons(idealWidth: Bool) -> some View {
         ForEach(options) { option in
             Button {
-                withAnimation(reduceMotion ? nil : GlassTokens.motion) { selection = option.id }
+                withAnimation(reduceMotion ? nil : GlassTokens.contentMotion) { selection = option.id }
             } label: {
                 option.label.workspaceFont(.subheadline, weight: .semibold)
                     .compactControlLabel()
