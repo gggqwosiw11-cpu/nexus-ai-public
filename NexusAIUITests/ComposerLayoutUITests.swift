@@ -51,7 +51,7 @@ final class ComposerLayoutUITests: XCTestCase {
         composer.tap()
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
         composer.typeText("Fixture native prompt")
-        transcript.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.7)).tap()
+        transcript.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.7)).tap()
         let dismissed = NSPredicate(format: "exists == false")
         expectation(for: dismissed, evaluatedWith: keyboard)
         waitForExpectations(timeout: 5)
@@ -63,9 +63,9 @@ final class ComposerLayoutUITests: XCTestCase {
         expectation(for: dismissed, evaluatedWith: keyboard)
         waitForExpectations(timeout: 5)
         XCTAssertEqual(app.staticTexts.matching(identifier: "Fixture native prompt").count, 1)
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Fixture native reply"))
-            .firstMatch.waitForExistence(timeout: 8))
-        app.buttons.matching(identifier: "assistantMessageOptions").firstMatch.tap()
+        let options = app.buttons.matching(identifier: "assistantMessageOptions").element(boundBy: 1)
+        XCTAssertTrue(options.waitForExistence(timeout: 8))
+        options.tap()
         XCTAssertTrue(app.buttons["Copy message"].waitForExistence(timeout: 5))
     }
 

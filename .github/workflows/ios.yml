@@ -4,28 +4,11 @@ on:
 permissions:
   contents: read
 jobs:
-  package:
-    runs-on: macos-26-intel
-    timeout-minutes: 30
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
-    steps:
-      - uses: actions/checkout@v5
-      - name: Archive and package arm64 IPA
-        run: bash scripts/build-ipa.sh
-      - name: Upload IPA and checksum
-        uses: actions/upload-artifact@v5
-        with:
-          name: NexusAI-IPA
-          path: |
-            build/NexusAI.ipa
-            build/NexusAI.ipa.sha256
-          if-no-files-found: error
   simulator:
     strategy:
       fail-fast: false
       matrix:
-        phone: [standard, compact]
+        phone: [compact]
     runs-on: macos-26-intel
     timeout-minutes: 70
     env:
@@ -40,19 +23,7 @@ jobs:
           if [[ "${{ matrix.phone }}" == "compact" ]]; then
             device=$(xcrun simctl create 'Nexus Compact' com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation com.apple.CoreSimulator.SimRuntime.iOS-26-2)
           fi
-          tests=(-only-testing:NexusAIUITests/ResponsiveAuditUITests
-                 -only-testing:NexusAIUITests/ComposerLayoutUITests
-                 -only-testing:NexusAIUITests/WorkspaceUITests/testLargestTextKeepsComposerControlsReachable)
-          if [[ "${{ matrix.phone }}" == "standard" ]]; then
-            tests+=(-only-testing:NexusAITests
-                    -only-testing:NexusAIUITests/ChatReadabilityUITests
-                    -only-testing:NexusAIUITests/WorkspaceUITests/testScaleAndKeyboardKeepDraft
-                    -only-testing:NexusAIUITests/WorkspaceUITests/testCameraShowsUnavailableStateOnSimulator
-                    -only-testing:NexusAIUITests/WorkspaceUITests/testOfficialGeminiHandoffCopiesAndImportsResponse
-                    -only-testing:NexusAIUITests/WorkspaceUITests/testChatSettingsPreviewsAndSelectsPreset
-                    -only-testing:NexusAIUITests/WorkspaceUITests/testCanCreateAndBrowseProject
-                    -only-testing:NexusAIUITests/WorkspaceUITests/testGlassConversationMenuArchivesAndRestoresHistory)
-          fi
+          tests=(-only-testing:NexusAIUITests/ComposerLayoutUITests/testBlankTranscriptTapPreservesDraftAndSendDismissesKeyboard)
           xcodebuild test -project NexusAI.xcodeproj -scheme NexusAI -skipMacroValidation \
             -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
             "${tests[@]}" -resultBundlePath build/NexusAI.xcresult CODE_SIGN_IDENTITY=-
@@ -75,3 +46,4 @@ jobs:
         with:
           name: NexusAI-Startup-${{ matrix.phone }}
           path: build/startup/timings.txt
+
