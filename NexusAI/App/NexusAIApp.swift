@@ -63,9 +63,10 @@ private struct WorkspaceRoot: View {
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
                 showingLaunch = false
             }
-            if model != nil {
+            if let model {
                 let elapsed = Int((ProcessInfo.processInfo.systemUptime - started) * 1000)
                 Self.logger.notice("Workspace ready in \(elapsed, privacy: .public) ms")
+                try? await model.repository.cleanStartupOrphans()
             }
         }
     }

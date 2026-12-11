@@ -35,7 +35,6 @@ final class WorkspaceRepository {
             maintenance.persistentStoreCoordinator = coordinator
             try maintenance.performAndWait {
                 try Self.recoverInterruptedMessages(in: maintenance)
-                try Self.removeOrphans(in: maintenance, directory: directory.appendingPathComponent("Attachments", isDirectory: true))
             }
             return coordinator
         }.value
@@ -322,21 +321,44 @@ final class WorkspaceRepository {
         try Self.removeOrphans(in: context, directory: attachmentsDirectory)
     }
 
+    func cleanStartupOrphans() async throws {
+        guard let coordinator = context.persistentStoreCoordinator else { return }
+        let directory = attachmentsDirectory
+        let candidates = try await Task.detached(priority: .utility) {
+            let inspection = NSManagedObjectContext(concurrencyType: .privateQueueConcurrencyType)
+            inspection.persistentStoreCoordinator = coordinator
+            return try inspection.performAndWait {
+                try Self.orphanFiles(in: inspection, directory: directory)
+            }
+        }.value
+        try Task.checkCancellation()
+        // Check the main context again in case an attachment was saved while the scan ran.
+        for file in candidates {
+            if let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent),
+               try find("Attachment", id as NSUUID) != nil { continue }
+            do { try FileManager.default.removeItem(at: file) }
+            catch CocoaError.fileNoSuchFile { continue }
+        }
+    }
+
     private nonisolated static func removeOrphans(in context: NSManagedObjectContext, directory: URL) throws {
-        let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-            .filter { $0.pathExtension == "jpg" }
-        guard !files.isEmpty else { return }
-        let request = NSFetchRequest<NSDictionary>(entityName: "Attachment")
-        request.resultType = .dictionaryResultType
-        request.propertiesToFetch = ["payload"]
-        let decoder = JSONDecoder()
-        let live = try Set(context.fetch(request).map { record in
-            guard let data = record["payload"] as? Data else { throw WorkspaceError.missingRecord }
-            return try decoder.decode(Attachment.self, from: data).filename
-        })
-        for file in files where !live.contains(file.lastPathComponent) {
+        for file in try orphanFiles(in: context, directory: directory) {
             try FileManager.default.removeItem(at: file)
         }
+    }
+
+    private nonisolated static func orphanFiles(in context: NSManagedObjectContext, directory: URL) throws -> [URL] {
+        let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "jpg" }
+        guard !files.isEmpty else { return [] }
+        let request = NSFetchRequest<NSDictionary>(entityName: "Attachment")
+        request.resultType = .dictionaryResultType
+        request.propertiesToFetch = ["id"]
+        let live = try Set(context.fetch(request).map { record in
+            guard let id = record["id"] as? UUID else { throw WorkspaceError.missingRecord }
+            return id.uuidString + ".jpg"
+        })
+        return files.filter { !live.contains($0.lastPathComponent) }
     }
 
     private func all(_ entity: String) throws -> [NSManagedObject] {

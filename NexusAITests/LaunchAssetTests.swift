@@ -25,6 +25,27 @@ final class LaunchAssetTests: XCTestCase {
         let reopened = try await WorkspaceRepository.open(directory: directory, inMemory: false)
         XCTAssertEqual(try reopened.conversations().map(\.title), ["Persisted"])
     }
+    @MainActor
+    func testStartupRecoversInterruptedGenerationAndDefersOrphanCleanup() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let conversation = Conversation(title: "Interrupted", provider: .openAI, model: "fixture")
+        let orphan = directory.appendingPathComponent("Attachments/\(UUID().uuidString).jpg")
+        do {
+            let repository = try WorkspaceRepository(directory: directory)
+            var reply = Message(role: .assistant, text: "Partial response")
+            reply.status = .generating
+            try repository.saveTurn(conversation, user: Message(role: .user, text: "Prompt"),
+                                    assistant: reply, images: [])
+            try Data([0]).write(to: orphan)
+        }
+        let repository = try await WorkspaceRepository.open(directory: directory, inMemory: false)
+        XCTAssertEqual(try repository.messages(in: conversation.id).first { $0.role == .assistant }?.status, .interrupted)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: orphan.path))
+        try await repository.cleanStartupOrphans()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: orphan.path))
+    }
+
     func testBundledLaunchGIFMatchesSuppliedAnimation() throws {
         let url = try XCTUnwrap(Bundle.main.url(forResource: "Refined", withExtension: "gif"))
         let digest = SHA256.hash(data: try Data(contentsOf: url)).map { String(format: "%02x", $0) }.joined()
