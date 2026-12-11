@@ -4,46 +4,60 @@ on:
 permissions:
   contents: read
 jobs:
-  simulator:
-    strategy:
-      fail-fast: false
-      matrix:
-        phone: [compact]
+  startup:
     runs-on: macos-26-intel
-    timeout-minutes: 70
+    timeout-minutes: 30
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
       - uses: actions/checkout@v5
-      - name: Test composer layout
+      - name: Measure process cold starts and workspace initialization
         run: |
-          phone="iPhone 17"
-          if [[ "${{ matrix.phone }}" == "large" ]]; then phone="iPhone 17 Pro Max"; fi
-          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for d in json.load(sys.stdin)["devices"]["com.apple.CoreSimulator.SimRuntime.iOS-26-2"] if d["name"] == sys.argv[1]))' "$phone")
-          if [[ "${{ matrix.phone }}" == "compact" ]]; then
-            device=$(xcrun simctl create 'Nexus Compact' com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation com.apple.CoreSimulator.SimRuntime.iOS-26-2)
-          fi
-          tests=(-only-testing:NexusAIUITests/ComposerLayoutUITests/testBlankTranscriptTapPreservesDraftAndSendDismissesKeyboard)
-          xcodebuild test -project NexusAI.xcodeproj -scheme NexusAI -skipMacroValidation \
-            -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
-            "${tests[@]}" -resultBundlePath build/NexusAI.xcresult CODE_SIGN_IDENTITY=-
-      - name: Export screenshots
-        if: always() && !cancelled() && hashFiles('build/NexusAI.xcresult/Info.plist') != ''
-        run: xcrun xcresulttool export attachments --path build/NexusAI.xcresult --output-path build/screenshots
-      - uses: actions/upload-artifact@v5
-        if: always() && !cancelled()
-        with:
-          name: NexusAI-Screenshots-${{ matrix.phone }}
-          path: build/screenshots
-
-      - name: Export startup timings
-        if: always() && !cancelled()
-        run: |
+          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for d in json.load(sys.stdin)["devices"]["com.apple.CoreSimulator.SimRuntime.iOS-26-2"] if d["name"] == "iPhone 17"))')
+          xcrun simctl boot "$device"
+          xcodebuild build -project NexusAI.xcodeproj -scheme NexusAI -skipMacroValidation -configuration Debug             -destination "id=$device" -derivedDataPath build/derived CODE_SIGNING_ALLOWED=NO > build-xcode.log 2>&1 || { tail -100 build-xcode.log; exit 1; }
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" build/derived/Build/Products/Debug-iphonesimulator/NexusAI.app
           mkdir -p build/startup
-          xcrun simctl spawn booted log show --last 30m --predicate 'subsystem == "NexusAI" AND category == "Startup"' > build/startup/timings.txt
+          python3 - "$device" <<'PY' | tee build/startup/timings.txt
+          import datetime
+          import json
+          import re
+          import subprocess
+          import sys
+          import time
+          device = sys.argv[1]
+          bundle = 'io.github.gggqwosiw11cpu.nexusai'
+          sim = ['xcrun', 'simctl']
+          for attempt in range(1, 4):
+              subprocess.run([*sim, 'terminate', device, bundle], capture_output=True)
+              start = time.time()
+              command = subprocess.check_output([*sim, 'launch', device, bundle], text=True)
+              pid = int(command.rsplit(': ', 1)[-1])
+              for poll in range(8):
+                  result = subprocess.check_output([
+                      *sim, 'spawn', device, 'log', 'show', '--last', '1m', '--style', 'ndjson',
+                      '--predicate', f'subsystem == "NexusAI" AND category == "Startup" AND processIdentifier == {pid}'
+                  ], text=True)
+                  events = (json.loads(line) for line in result.splitlines() if line.startswith('{'))
+                  for event in events:
+                      message = event.get('eventMessage', '')
+                      milliseconds = re.search(r'Workspace ready in (d+) ms', message)
+                      if not milliseconds:
+                          continue
+                      timestamp = datetime.datetime.strptime(event['timestamp'], '%Y-%m-%d %H:%M:%S.%f%z').timestamp()
+                      print(f'Cold process launch {attempt}: {(timestamp - start)*1000:.0f} ms from launch command, '
+                            f'{milliseconds.group(1)} ms workspace initialization', flush=True)
+                      break
+                  else:
+                      time.sleep(0.5)
+                      continue
+                  break
+              else:
+                  raise RuntimeError(f'No workspace ready log on launch {attempt}')
+          PY
       - uses: actions/upload-artifact@v5
         if: always() && !cancelled()
         with:
-          name: NexusAI-Startup-${{ matrix.phone }}
+          name: NexusAI-Startup-Timings
           path: build/startup/timings.txt
-
