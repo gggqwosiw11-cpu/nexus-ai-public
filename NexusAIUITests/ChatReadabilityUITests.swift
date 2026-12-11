@@ -19,5 +19,13 @@ final class ChatReadabilityUITests: XCTestCase {
         screenshot.name = "26-chat-russian-math-photos"
         screenshot.lifetime = .keepAlways
         add(screenshot)
+
+        let conclusion = transcript.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Затем проверим ответ.")).firstMatch
+        for _ in 0..<4 where !conclusion.isHittable { transcript.swipeUp() }
+        XCTAssertTrue(conclusion.isHittable)
+        let math = XCTAttachment(screenshot: app.screenshot())
+        math.name = "27-chat-russian-equations"
+        math.lifetime = .keepAlways
+        add(math)
     }
 }
