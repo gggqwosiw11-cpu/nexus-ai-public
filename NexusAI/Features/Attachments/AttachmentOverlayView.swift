@@ -157,7 +157,7 @@ struct AttachmentOverlayView: View {
         Button(action: action) {
             HStack(spacing: 16) {
                 Image(systemName: symbol).font(.system(size: 22)).frame(width: 30).accessibilityHidden(true)
-                Text(title).workspaceFont(.body, weight: .medium)
+                Text(title).workspaceFont(.body, weight: .medium).compactControlLabel()
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 18)

@@ -22,10 +22,30 @@ final class WorkspaceRepository {
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
 
-    init(directory: URL, inMemory: Bool = false) throws {
+    convenience init(directory: URL, inMemory: Bool = false) throws {
+        try self.init(directory: directory, coordinator: Self.makeCoordinator(directory: directory, inMemory: inMemory))
+    }
+
+    static func open(directory: URL, inMemory: Bool) async throws -> WorkspaceRepository {
+        let coordinator = try await Task.detached(priority: .userInitiated) {
+            try Self.makeCoordinator(directory: directory, inMemory: inMemory)
+        }.value
+        try Task.checkCancellation()
+        return try WorkspaceRepository(directory: directory, coordinator: coordinator)
+    }
+
+    private init(directory: URL, coordinator: NSPersistentStoreCoordinator) throws {
         self.directory = directory
         attachmentsDirectory = directory.appendingPathComponent("Attachments", isDirectory: true)
-        try FileManager.default.createDirectory(at: attachmentsDirectory, withIntermediateDirectories: true)
+        context = NSManagedObjectContext(concurrencyType: .mainQueueConcurrencyType)
+        context.persistentStoreCoordinator = coordinator
+        try recoverInterruptedMessages()
+        try removeOrphans()
+    }
+
+    private nonisolated static func makeCoordinator(directory: URL, inMemory: Bool) throws -> NSPersistentStoreCoordinator {
+        try FileManager.default.createDirectory(at: directory.appendingPathComponent("Attachments", isDirectory: true),
+                                                withIntermediateDirectories: true)
         if !inMemory {
             var localDirectory = directory
             var resources = URLResourceValues()
@@ -43,10 +63,7 @@ final class WorkspaceRepository {
                 NSPersistentStoreFileProtectionKey: FileProtectionType.completeUntilFirstUserAuthentication
             ]
         )
-        context = NSManagedObjectContext(concurrencyType: .mainQueueConcurrencyType)
-        context.persistentStoreCoordinator = coordinator
-        try recoverInterruptedMessages()
-        try removeOrphans()
+        return coordinator
     }
 
     func conversations(matching query: String = "") throws -> [Conversation] {

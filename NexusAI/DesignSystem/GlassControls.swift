@@ -1,5 +1,11 @@
 import SwiftUI
 
+extension View {
+    func compactControlLabel() -> some View {
+        lineLimit(1).minimumScaleFactor(0.82).truncationMode(.tail)
+    }
+}
+
 struct GlassPress: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isEnabled) private var enabled
@@ -49,6 +55,7 @@ struct GlassButton: View {
         Button(action: action) {
             Label(title, systemImage: symbol)
                 .workspaceFont(.subheadline, weight: .semibold)
+                .compactControlLabel()
                 .padding(.horizontal, max(8, style.metric(14)))
                 .frame(minWidth: style.control, minHeight: style.control)
                 .background {
@@ -90,7 +97,7 @@ struct GlassToggle: View {
             withAnimation(reduceMotion ? nil : GlassTokens.motion) { isOn.toggle() }
         } label: {
             HStack(spacing: 12) {
-                Text(title)
+                Text(title).compactControlLabel()
                 Spacer()
                 ZStack(alignment: isOn ? .trailing : .leading) {
                     Capsule().fill(isOn ? style.text : style.pressed)
@@ -131,10 +138,10 @@ struct GlassSelector<Value: Hashable>: View {
                 setExpanded(!expanded)
             } label: {
                 HStack(spacing: 12) {
-                    Text(title)
+                    Text(title).compactControlLabel().layoutPriority(1)
                     Spacer(minLength: 4)
                     options.first(where: { $0.id == selection })?.label
-                        .foregroundStyle(style.secondary).lineLimit(1)
+                        .foregroundStyle(style.secondary).compactControlLabel()
                     Image(systemName: expanded ? "chevron.up" : "chevron.down")
                         .workspaceFont(.caption2, weight: .semibold).foregroundStyle(style.secondary)
                         .accessibilityHidden(true)
@@ -153,7 +160,7 @@ struct GlassSelector<Value: Hashable>: View {
                             setExpanded(false)
                         } label: {
                             HStack {
-                                option.label
+                                option.label.compactControlLabel()
                                 Spacer()
                                 if option.id == selection { Image(systemName: "checkmark").accessibilityHidden(true) }
                             }
@@ -187,8 +194,8 @@ struct GlassSegmentedControl<Value: Hashable>: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 3) { buttons }
-            VStack(spacing: 3) { buttons }
+            HStack(spacing: 3) { buttons(idealWidth: true) }
+            VStack(spacing: 3) { buttons(idealWidth: false) }
         }
         .padding(4)
         .background { GlassSurface(material: .clear, radius: style.cardRadius) }
@@ -196,14 +203,15 @@ struct GlassSegmentedControl<Value: Hashable>: View {
         .accessibilityLabel(title)
     }
 
-    @ViewBuilder private var buttons: some View {
+    @ViewBuilder private func buttons(idealWidth: Bool) -> some View {
         ForEach(options) { option in
             Button {
                 withAnimation(reduceMotion ? nil : GlassTokens.motion) { selection = option.id }
             } label: {
                 option.label.workspaceFont(.subheadline, weight: .semibold)
+                    .compactControlLabel()
                     .padding(.horizontal, 9)
-                    .fixedSize(horizontal: true, vertical: false)
+                    .fixedSize(horizontal: idealWidth, vertical: false)
                     .frame(maxWidth: .infinity, minHeight: style.control)
                     .foregroundStyle(option.id == selection ? style.background : style.text)
                     .background {
@@ -221,7 +229,6 @@ struct GlassSegmentedControl<Value: Hashable>: View {
 
 struct GlassNavigationBar<Leading: View, Trailing: View>: View {
     let title: Text
-    var titleLines = 2
     @Environment(\.workspaceStyle) private var style
     @ViewBuilder var leading: Leading
     @ViewBuilder var trailing: Trailing
@@ -231,8 +238,7 @@ struct GlassNavigationBar<Leading: View, Trailing: View>: View {
             leading.frame(minWidth: style.control, alignment: .leading)
             title
                 .workspaceFont(.headline, weight: .semibold)
-                .lineLimit(titleLines)
-                .truncationMode(.tail)
+                .compactControlLabel()
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
                 .accessibilityAddTraits(.isHeader)
@@ -291,6 +297,7 @@ struct GlassSection<Content: View>: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
                 .tracking(0.65)
+                .compactControlLabel()
                 .workspaceFont(.caption, weight: .semibold)
                 .foregroundStyle(style.secondary)
                 .padding(.leading, 5)
@@ -332,7 +339,7 @@ struct GlassActionRow: View {
         Button(role: destructive ? .destructive : nil, action: action) {
             HStack(spacing: 11) {
                 Image(systemName: symbol).frame(width: 21).accessibilityHidden(true)
-                Text(title)
+                Text(title).compactControlLabel().layoutPriority(1)
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right").workspaceFont(.caption2, weight: .semibold).accessibilityHidden(true)
             }

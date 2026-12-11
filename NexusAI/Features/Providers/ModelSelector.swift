@@ -45,11 +45,16 @@ struct ModelSelector: View {
 
     private var models: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                ProviderBadge(provider: currentProvider)
-                Text(currentProvider == .gemini ? "Google Gemini" : currentProvider.name).workspaceFont(.subheadline, weight: .semibold)
-                Spacer()
-                billingLabel.workspaceFont(.caption).foregroundStyle(style.secondary)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    providerHeading.fixedSize()
+                    Spacer(minLength: 4)
+                    billingLabel.workspaceFont(.caption).foregroundStyle(style.secondary).fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    providerHeading
+                    billingLabel.workspaceFont(.caption).foregroundStyle(style.secondary).compactControlLabel()
+                }
             }
             .padding(.horizontal, 4)
             ForEach(ExternalDestination.allCases.filter { $0.provider == currentProvider && matches($0.name) }) { destination in
@@ -76,6 +81,15 @@ struct ModelSelector: View {
                     ForEach(choices) { model in modelRow(model) }
                 }
             }
+        }
+    }
+
+    private var providerHeading: some View {
+        HStack(spacing: 8) {
+            ProviderBadge(provider: currentProvider)
+            Text(currentProvider == .gemini ? "Google Gemini" : currentProvider.name)
+                .workspaceFont(.subheadline, weight: .semibold)
+                .compactControlLabel()
         }
     }
 
@@ -138,8 +152,8 @@ struct ModelSelector: View {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: symbol).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(name).workspaceFont(.subheadline, weight: .semibold)
-                    Text(detail).workspaceFont(.caption).foregroundStyle(style.secondary)
+                    Text(name).workspaceFont(.subheadline, weight: .semibold).compactControlLabel()
+                    Text(detail).workspaceFont(.caption).foregroundStyle(style.secondary).compactControlLabel()
                 }
                 Spacer()
                 if selected { Image(systemName: "checkmark.circle.fill").accessibilityHidden(true) }
@@ -184,7 +198,7 @@ struct ModelDetails: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(model.name).workspaceFont(.subheadline, weight: .semibold)
+            Text(model.name).workspaceFont(.subheadline, weight: .semibold).compactControlLabel()
             Text(model.summary).workspaceFont(.caption).foregroundStyle(style.secondary).lineLimit(3)
             ViewThatFits(in: .horizontal) {
                 HStack { capabilities }

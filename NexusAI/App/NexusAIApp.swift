@@ -23,6 +23,7 @@ private struct WorkspaceRoot: View {
     @State private var failure: String?
     @State private var showingLaunch = true
     @State private var launchShownEnough = false
+    @State private var opening = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -34,7 +35,9 @@ private struct WorkspaceRoot: View {
                     Image(systemName: "externaldrive.badge.exclamationmark").font(.title)
                     Text("Couldn’t open workspace").font(.headline)
                     Text(failure).foregroundStyle(.secondary)
-                    Button("Try Again", action: open).buttonStyle(.bordered)
+                    Button("Try Again") { Task { await open() } }
+                        .buttonStyle(.bordered)
+                        .disabled(opening)
                 }
                 .padding()
                 .preferredColorScheme(.dark)
@@ -57,7 +60,7 @@ private struct WorkspaceRoot: View {
             guard showingLaunch else { return }
             await Task.yield()
             guard !Task.isCancelled else { return }
-            open()
+            await open()
             finishLaunchIfReady()
         }
     }
@@ -69,8 +72,10 @@ private struct WorkspaceRoot: View {
         }
     }
 
-    private func open() {
-        failure = nil
+    private func open() async {
+        guard !opening, model == nil else { return }
+        opening = true
+        defer { opening = false }
         do {
             let applicationSupport = try FileManager.default.url(
                 for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true
@@ -83,7 +88,7 @@ private struct WorkspaceRoot: View {
             let path = testing
                 ? FileManager.default.temporaryDirectory.appendingPathComponent("NexusUITests-" + UUID().uuidString)
                 : applicationSupport.appendingPathComponent("NexusAI")
-            let storage = try WorkspaceRepository(directory: path, inMemory: testing)
+            let storage = try await WorkspaceRepository.open(directory: path, inMemory: testing)
             #if DEBUG
             if testing, ProcessInfo.processInfo.arguments.contains("--ui-testing-chat") {
                 try loadChatFixture(into: storage)
@@ -113,6 +118,9 @@ private struct WorkspaceRoot: View {
                                                planUsage: true, planDiagnostics: planDiagnostics),
                 planDiagnostics: planDiagnostics
             )
+            failure = nil
+        } catch is CancellationError {
+            return
         } catch { failure = "Unlock your device if needed and try opening your local workspace again." }
     }
 

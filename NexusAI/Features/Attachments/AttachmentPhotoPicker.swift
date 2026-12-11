@@ -29,10 +29,11 @@ struct AttachmentPhotoPicker: View {
             HStack {
                 GlassIconButton(symbol: "chevron.left", label: "Close photos") { dismiss() }
                 Text(allPhotos ? "All Photos" : "Recent Photos").workspaceFont(.headline)
+                    .compactControlLabel()
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
                 if library.status == .limited {
-                    Button("Manage access", action: manageAccess).frame(minHeight: 44)
+                    Button("Manage access", action: manageAccess).compactControlLabel().frame(minHeight: 44)
                 }
             }
             .padding(.horizontal, 16)
@@ -41,7 +42,7 @@ struct AttachmentPhotoPicker: View {
                 Image(uiImage: preview).resizable().scaledToFit()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .accessibilityLabel("Selected photo preview")
-                Button("Back to photos") { self.preview = nil }.frame(minHeight: 44)
+                Button("Back to photos") { self.preview = nil }.compactControlLabel().frame(minHeight: 44)
             } else {
                 content
             }
@@ -129,6 +130,7 @@ struct AttachmentPhotoPicker: View {
             allPhotos.toggle()
             preview = nil
         }
+        .compactControlLabel()
         .frame(minHeight: 44)
         .disabled(work != nil)
     }
@@ -137,7 +139,7 @@ struct AttachmentPhotoPicker: View {
         Button(action: confirm) {
             Group {
                 if work != nil { ProgressView().tint(style.background).accessibilityLabel("Loading photos") }
-                else { Text(selection.isEmpty ? "Add Photos" : "Add Photos (\(selection.count))") }
+                else { Text(selection.isEmpty ? "Add Photos" : "Add Photos (\(selection.count))").compactControlLabel() }
             }
             .workspaceFont(.subheadline, weight: .semibold)
             .padding(.horizontal, 16)

@@ -25,24 +25,35 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        phone: [standard, compact]
+        phone: [standard, compact, large]
     runs-on: macos-26-intel
-    timeout-minutes: 45
+    timeout-minutes: 70
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
       - uses: actions/checkout@v5
       - name: Test composer layout
         run: |
-          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for d in json.load(sys.stdin)["devices"]["com.apple.CoreSimulator.SimRuntime.iOS-26-2"] if d["name"] == "iPhone 17"))')
+          phone="iPhone 17"
+          if [[ "${{ matrix.phone }}" == "large" ]]; then phone="iPhone 17 Pro Max"; fi
+          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for d in json.load(sys.stdin)["devices"]["com.apple.CoreSimulator.SimRuntime.iOS-26-2"] if d["name"] == sys.argv[1]))' "$phone")
           if [[ "${{ matrix.phone }}" == "compact" ]]; then
             device=$(xcrun simctl create 'Nexus Compact' com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation com.apple.CoreSimulator.SimRuntime.iOS-26-2)
           fi
+          tests=(-only-testing:NexusAIUITests/ResponsiveAuditUITests
+                 -only-testing:NexusAIUITests/ComposerLayoutUITests
+                 -only-testing:NexusAIUITests/WorkspaceUITests/testLargestTextKeepsComposerControlsReachable)
+          if [[ "${{ matrix.phone }}" == "standard" ]]; then
+            tests+=(-only-testing:NexusAITests
+                    -only-testing:NexusAIUITests/WorkspaceUITests/testCameraShowsUnavailableStateOnSimulator
+                    -only-testing:NexusAIUITests/WorkspaceUITests/testOfficialGeminiHandoffCopiesAndImportsResponse
+                    -only-testing:NexusAIUITests/WorkspaceUITests/testChatSettingsPreviewsAndSelectsPreset
+                    -only-testing:NexusAIUITests/WorkspaceUITests/testCanCreateAndBrowseProject
+                    -only-testing:NexusAIUITests/WorkspaceUITests/testGlassConversationMenuArchivesAndRestoresHistory)
+          fi
           xcodebuild test -project NexusAI.xcodeproj -scheme NexusAI -skipMacroValidation \
             -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO \
-            -only-testing:NexusAIUITests/WorkspaceUITests/testLargestTextKeepsComposerControlsReachable \
-            -only-testing:NexusAIUITests/ComposerLayoutUITests \
-            -resultBundlePath build/NexusAI.xcresult CODE_SIGN_IDENTITY=-
+            "${tests[@]}" -resultBundlePath build/NexusAI.xcresult CODE_SIGN_IDENTITY=-
       - name: Export screenshots
         if: always() && !cancelled() && hashFiles('build/NexusAI.xcresult/Info.plist') != ''
         run: xcrun xcresulttool export attachments --path build/NexusAI.xcresult --output-path build/screenshots

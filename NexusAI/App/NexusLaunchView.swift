@@ -13,7 +13,7 @@ struct NexusLaunchView: View {
 
     var body: some View {
         ZStack {
-            Color(white: 9.0 / 255).ignoresSafeArea()
+            Color("LaunchBackground").ignoresSafeArea()
             TimelineView(.animation(paused: scenePhase != .active)) { _ in
                 let elapsed = exposure.elapsed(at: ProcessInfo.processInfo.systemUptime)
                 let ready = scenePhase == .active
@@ -21,8 +21,10 @@ struct NexusLaunchView: View {
                 Group {
                     if !reduceMotion, let playback {
                         picture(playback.frame(at: elapsed))
-                    } else if (reduceMotion || decoded), let still = Self.accessibleFrame {
-                        picture(still)
+                    } else {
+                        Image("LaunchPoster")
+                            .resizable()
+                            .scaledToFit()
                     }
                 }
                 .onChange(of: ready) { if $0 { minimumShown() } }
@@ -64,13 +66,6 @@ struct NexusLaunchView: View {
             .scaledToFit()
     }
 
-    // The supplied GIF starts on a dark frame; the static state uses its settled logo.
-    private static let accessibleFrame = still(at: 24)
-
-    private static func still(at index: Int) -> CGImage? {
-        guard let asset, let source = CGImageSourceCreateWithURL(asset as CFURL, nil) else { return nil }
-        return CGImageSourceCreateImageAtIndex(source, index, nil)
-    }
 }
 
 struct LaunchExposure {
@@ -102,7 +97,10 @@ private struct LaunchGIF {
     init?(url: URL) {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         var end: TimeInterval = 0
-        for index in 0..<CGImageSourceGetCount(source) {
+        // The supplied GIF fades from and to black. Frame 7 matches the launch poster.
+        let frameCount = CGImageSourceGetCount(source)
+        let visibleFrames = frameCount == 34 ? 7..<28 : 0..<frameCount
+        for index in visibleFrames {
             guard !Task.isCancelled, let frame = CGImageSourceCreateImageAtIndex(source, index, nil) else { return nil }
             let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [String: Any]
             let gif = properties?[kCGImagePropertyGIFDictionary as String] as? [String: Any]
@@ -116,8 +114,6 @@ private struct LaunchGIF {
     }
 
     func frame(at elapsed: TimeInterval) -> CGImage {
-        let duration = frameEnds[frameEnds.count - 1]
-        let cycle = elapsed.truncatingRemainder(dividingBy: duration)
-        return images[frameEnds.firstIndex { cycle < $0 } ?? 0]
+        return images[frameEnds.firstIndex { elapsed < $0 } ?? images.count - 1]
     }
 }

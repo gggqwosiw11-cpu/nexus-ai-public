@@ -1,9 +1,30 @@
 import CryptoKit
 import ImageIO
 import XCTest
+import UIKit
 @testable import NexusAI
 
 final class LaunchAssetTests: XCTestCase {
+    @MainActor
+    func testSystemLaunchUsesBundledPosterAndBackground() throws {
+        let launch = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "UILaunchScreen") as? [String: Any])
+        let image = try XCTUnwrap(launch["UIImageName"] as? String)
+        let color = try XCTUnwrap(launch["UIColorName"] as? String)
+        XCTAssertNotNil(UIImage(named: image))
+        XCTAssertNotNil(UIColor(named: color))
+    }
+
+    @MainActor
+    func testBackgroundStoreOpenLoadsAnExistingWorkspace() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        do {
+            let repository = try WorkspaceRepository(directory: directory)
+            try repository.save(Conversation(title: "Persisted", provider: .openAI, model: "fixture"))
+        }
+        let reopened = try await WorkspaceRepository.open(directory: directory, inMemory: false)
+        XCTAssertEqual(try reopened.conversations().map(\.title), ["Persisted"])
+    }
     func testMinimumLaunchExposureCountsOnlyActivePlaybackTime() {
         var exposure = LaunchExposure()
         XCTAssertFalse(exposure.hasShownMinimum(elapsed: exposure.elapsed(at: 20), animated: true))

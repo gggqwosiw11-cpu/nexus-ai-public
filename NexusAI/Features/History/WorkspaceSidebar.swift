@@ -91,8 +91,7 @@ struct GlassDrawer: View {
                 .background { GlassSurface(material: .clear, radius: style.metric(13)) }
                 .accessibilityHidden(true)
             drawerTitle
-                .lineLimit(2)
-                .minimumScaleFactor(0.8)
+                .compactControlLabel()
                 .layoutPriority(1)
             Spacer(minLength: 0)
             GlassIconButton(symbol: "xmark", label: "Close workspace", action: close)
@@ -123,9 +122,8 @@ struct GlassDrawer: View {
         } label: {
             HStack(spacing: style.metric(6)) {
                 Image(systemName: "square.and.pencil").accessibilityHidden(true)
-                Text("New conversation")
-                    .lineLimit(textSize.isAccessibilitySize ? 2 : 1)
-                    .minimumScaleFactor(0.8)
+                Text(textSize.isAccessibilitySize ? LocalizedStringKey("New chat") : "New conversation")
+                    .compactControlLabel()
                     .layoutPriority(1)
             }
             .workspaceFont(.footnote, weight: .semibold)
@@ -137,6 +135,7 @@ struct GlassDrawer: View {
             .contentShape(GlassContour(radius: style.metric(12)))
         }
         .buttonStyle(GlassPress())
+        .accessibilityLabel("New conversation")
         .accessibilityIdentifier("workspaceNewConversation")
     }
 
@@ -217,6 +216,7 @@ struct GlassDrawer: View {
 
     private func sectionLabel(_ label: LocalizedStringKey) -> some View {
         Text(label).tracking(0.65).workspaceFont(.caption, weight: .semibold)
+            .compactControlLabel()
             .foregroundStyle(style.secondary).padding(.leading, 6).padding(.vertical, 4)
             .accessibilityAddTraits(.isHeader)
     }
@@ -225,6 +225,7 @@ struct GlassDrawer: View {
         Button(action: action) {
             Label { label } icon: { Image(systemName: symbol) }
                 .workspaceFont(.footnote)
+                .compactControlLabel()
                 .padding(.horizontal, 9)
                 .frame(maxWidth: .infinity, minHeight: style.control, alignment: .leading)
                 .background { if selected { GlassCardSurface(radius: style.controlRadius, selected: true) } }
@@ -246,6 +247,7 @@ struct GlassDrawer: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(conversation.title).workspaceFont(.subheadline, weight: .medium).lineLimit(1)
                             Text(conversation.routeName).workspaceFont(.caption2).foregroundStyle(style.secondary)
+                                .compactControlLabel()
                         }
                     }
                     .frame(maxWidth: .infinity, minHeight: 47, alignment: .leading)

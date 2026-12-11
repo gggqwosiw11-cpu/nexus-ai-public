@@ -14,7 +14,8 @@ struct WorkspaceView: View {
     @State private var attachmentSource: AttachmentSource?
     @FocusState private var composerFocused: Bool
     @AccessibilityFocusState private var voiceOverFocus: WorkspaceFocus?
-    private let drawerFraction: CGFloat = 0.56
+    @Environment(\.dynamicTypeSize) private var textSize
+    private var drawerFraction: CGFloat { textSize.isAccessibilitySize ? 0.84 : 0.56 }
 
     private enum WorkspaceFocus: Hashable { case toolbar, drawer }
 
@@ -162,7 +163,7 @@ struct WorkspaceView: View {
     }
 
     private var header: some View {
-        GlassNavigationBar(title: Text(model.activeConversation?.title ?? "Nexus AI"), titleLines: 1) {
+        GlassNavigationBar(title: Text(model.activeConversation?.title ?? "Nexus AI")) {
             GlassIconButton(symbol: "sidebar.left", label: "Open workspace") { toggleDrawer(true) }
                 .accessibilityIdentifier("openWorkspace")
                 .accessibilityFocused($voiceOverFocus, equals: .toolbar)
