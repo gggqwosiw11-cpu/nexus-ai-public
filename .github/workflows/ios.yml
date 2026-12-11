@@ -62,3 +62,24 @@ jobs:
         with:
           name: NexusAI-Screenshots-${{ matrix.phone }}
           path: build/screenshots
+      - name: Record two fresh launches
+        if: always() && !cancelled() && matrix.phone == 'standard'
+        run: |
+          device=$(xcrun simctl list devices booted -j | python3 -c 'import json,sys; print(next(d["udid"] for group in json.load(sys.stdin)["devices"].values() for d in group if d["name"] == "iPhone 17"))')
+          bundle=io.github.gggqwosiw11cpu.nexusai
+          mkdir -p build/launch
+          for n in 1 2; do
+            xcrun simctl terminate "$device" "$bundle" || true
+            xcrun simctl io "$device" recordVideo --codec=h264 "build/launch/cold-launch-$n.mp4" &
+            recorder=$!
+            sleep 1
+            xcrun simctl launch "$device" "$bundle" --ui-testing
+            sleep 4
+            kill -INT "$recorder"
+            wait "$recorder" || true
+          done
+      - uses: actions/upload-artifact@v5
+        if: always() && !cancelled() && matrix.phone == 'standard'
+        with:
+          name: NexusAI-Cold-Launch
+          path: build/launch/
