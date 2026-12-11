@@ -20,6 +20,9 @@ final class ComposerLayoutUITests: XCTestCase {
         let field = app.textFields["messageInput"].firstMatch
         let composer = field.exists ? field : app.textViews["messageInput"].firstMatch
         composer.tap()
+        let keyboard = app.keyboards.firstMatch
+        if !keyboard.waitForExistence(timeout: 3) { composer.tap() }
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
         composer.typeText("First line\nSecond line")
         XCTAssertTrue((composer.value as? String)?.contains("Second line") == true)
         XCTAssertLessThanOrEqual(send.frame.maxY, app.keyboards.firstMatch.frame.minY + 1)

@@ -53,6 +53,7 @@ private struct WorkspaceRoot: View {
                     launchShownEnough = true
                     finishLaunchIfReady()
                 }
+                    .allowsHitTesting(false)
                     .transition(.opacity)
             }
         }

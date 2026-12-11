@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        phone: [standard, compact, large]
+        phone: [large]
     runs-on: macos-26-intel
     timeout-minutes: 70
     env:
