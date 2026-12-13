@@ -28,6 +28,7 @@ struct SettingsView: View {
     @State private var provider: ProviderID?
     @State private var custom: CustomProvider?
     @State private var showLicenses = false
+    @State private var showVPSSettings = false
     @State private var storageBytes: Int64?
 
     var body: some View {
@@ -37,6 +38,7 @@ struct SettingsView: View {
                     appearanceSection
                     generalSection
                     providerSection
+                    vpsSection
                     GlassSection(title: "Chat defaults") { GenerationControls(settings: binding(\.chat)) }
                     storageSection
                     aboutSection
@@ -50,6 +52,7 @@ struct SettingsView: View {
         }
         .sheet(item: $provider) { ProviderSettingsView(provider: $0, model: model) }
         .sheet(item: $custom) { CustomProviderEditor(model: model, original: $0) }
+        .sheet(isPresented: $showVPSSettings) { VPSSettingsView(model: model) }
         .sheet(isPresented: $showLicenses) { licensesSheet }
         .fileExporter(isPresented: $exporting, document: document, contentType: .json, defaultFilename: "Nexus Workspace") {
             if case .failure(let error) = $0 { model.report(error) }
@@ -71,7 +74,7 @@ struct SettingsView: View {
             let directory = model.repository.directory
             storageBytes = await Task.detached(priority: .utility) { Self.diskUsage(in: directory) }.value
         }
-        .workspaceErrors(model, enabled: provider == nil && custom == nil && !showLicenses)
+        .workspaceErrors(model, enabled: provider == nil && custom == nil && !showLicenses && !showVPSSettings)
     }
 
     private var appearanceSection: some View {
@@ -141,6 +144,19 @@ struct SettingsView: View {
             }
             Text("API usage is billed separately by each provider.")
                 .workspaceFont(.caption).foregroundStyle(style.secondary).padding(.leading, 5)
+        }
+    }
+
+    private var vpsSection: some View {
+        GlassSection(title: "Personal VPS") {
+            Text(model.vpsConfigured ? "Connected · ChatGPT and Gemini" : "Connect your own VPS to use ChatGPT and Gemini through your web accounts.")
+                .workspaceFont(.subheadline)
+                .foregroundStyle(style.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            GlassActionRow(title: model.vpsConfigured ? "VPS connection" : "Set up VPS", symbol: "server.rack") {
+                showVPSSettings = true
+            }
+            .accessibilityIdentifier("openVPSSettings")
         }
     }
 
@@ -242,9 +258,6 @@ struct SettingsView: View {
     }
 
     private func providerStatus(_ provider: ProviderID) -> Text {
-        if provider == .openAI && model.openAIBilling == .chatGPTPlan {
-            return model.canUseChatGPTPlan ? Text("ChatGPT plan") : Text("ChatGPT plan unavailable")
-        }
         return model.connectedKeys.contains(provider) ? Text("Configured") : Text("No API key")
     }
 
@@ -265,21 +278,12 @@ private struct ProviderSettingsView: View {
     @Environment(\.workspaceStyle) private var style
     @State private var key = ""
     @State private var remove = false
-    @State private var disconnect = false
 
     var body: some View {
         GlassSheet(title: Text(provider.name)) {
             ScrollView {
                 VStack(spacing: 21) {
-                    if provider == .openAI { chatGPTSection }
-                    if provider == .openAI && model.openAIBilling == .chatGPTPlan {
-                        GlassSection(title: "API key · API billing") {
-                            GlassActionRow(title: "Use OpenAI API key", symbol: "key") { model.chooseOpenAIBilling(.apiKey) }
-                                .disabled(model.activeGeneration != nil)
-                        }
-                    } else {
-                        connectionSection
-                    }
+                    connectionSection
                     modelsSection
                 }
                 .padding(.horizontal, style.gutter)
@@ -290,71 +294,7 @@ private struct ProviderSettingsView: View {
         .confirmationDialog("Remove this API key?", isPresented: $remove, titleVisibility: .visible) {
             Button("Disconnect", role: .destructive) { model.removeCredential(provider) }
         }
-        .confirmationDialog("Disconnect ChatGPT sign-in?", isPresented: $disconnect, titleVisibility: .visible) {
-            Button("Disconnect", role: .destructive) { Task { await model.disconnectChatGPT() } }
-        }
-        .sheet(isPresented: $model.confirmChatGPTPlan, onDismiss: model.acknowledgeChatGPTPlan) {
-            GlassSheet(title: Text("Using ChatGPT plan")) {
-                VStack(alignment: .leading, spacing: 16) {
-                    Text("Eligible requests use your ChatGPT plan. Review usage and limits in ChatGPT Settings.")
-                        .workspaceFont(.subheadline)
-                    ChatGPTManageUsageLink()
-                    GlassButton(title: "Got it", symbol: "checkmark", prominent: true) { model.acknowledgeChatGPTPlan() }
-                }
-                .padding(style.gutter)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            }
-        }
-        .workspaceErrors(model, enabled: !model.confirmChatGPTPlan)
-    }
-
-    private var chatGPTSection: some View {
-        GlassSection(title: "ChatGPT plan") {
-            VStack(alignment: .leading, spacing: 10) {
-                chatGPTStatus.workspaceFont(.subheadline).foregroundStyle(style.secondary)
-                if let account = model.chatGPTAccount {
-                    Text(account).workspaceFont(.caption).privacySensitive().foregroundStyle(style.secondary)
-                }
-                switch model.chatGPTConnection {
-                case .verificationRequired, .signedOut, .consentRequired:
-                    GlassButton(
-                        title: model.chatGPTConnection == .consentRequired ? "Enable ChatGPT plan usage" : "Continue with ChatGPT",
-                        symbol: "person.crop.circle", prominent: true
-                    ) { model.signInWithChatGPT() }
-                    .disabled(model.chatGPTConnection == .verificationRequired || model.workingOnChatGPT || model.activeGeneration != nil)
-                    if model.workingOnChatGPT {
-                        GlassButton(title: "Cancel sign-in", symbol: "xmark") { model.cancelChatGPTSignIn() }
-                    }
-                case .connected:
-                    if model.openAIBilling != .chatGPTPlan {
-                        GlassActionRow(title: "Use ChatGPT plan", symbol: "checkmark.circle") { model.chooseOpenAIBilling(.chatGPTPlan) }
-                            .disabled(model.activeGeneration != nil || model.workingOnChatGPT)
-                    }
-                    GlassActionRow(title: "Refresh ChatGPT models", symbol: "arrow.clockwise") {
-                        Task { await model.refreshChatGPTModels() }
-                    }
-                    .disabled(model.workingOnChatGPT)
-                }
-                if model.hasChatGPTSession {
-                    GlassActionRow(title: "Disconnect ChatGPT", symbol: "rectangle.portrait.and.arrow.right", destructive: true) {
-                        disconnect = true
-                    }
-                    .disabled(model.workingOnChatGPT)
-                }
-                ChatGPTManageUsageLink().workspaceFont(.subheadline)
-            }
-            .padding(.vertical, 10)
-        }
-    }
-
-    private var chatGPTStatus: Text {
-        switch model.chatGPTConnection {
-        case .verificationRequired: return Text("Unavailable until the local OAuth callback is verified on iOS 16.5.1.")
-        case .signedOut: return Text("Sign in and authorize eligible requests to use your ChatGPT plan.")
-        case .consentRequired: return Text("Signed in · ChatGPT plan usage disabled")
-        case .connected:
-            return model.openAIBilling == .chatGPTPlan ? Text("Using ChatGPT plan") : Text("Signed in · API-key billing selected")
-        }
+        .workspaceErrors(model)
     }
 
     private var connectionSection: some View {

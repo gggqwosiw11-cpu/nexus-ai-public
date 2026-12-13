@@ -20,18 +20,18 @@ enum HandoffError: LocalizedError {
 }
 
 extension ExternalDestination {
-    var website: URL {
+    var website: URL? {
         switch self {
         case .claudeChat: return URL(string: "https://claude.ai/")!
         case .claudeCode: return URL(string: "https://claude.ai/code")!
-        case .gemini: return URL(string: "https://gemini.google.com/")!
+        case .gemini: return nil
         }
     }
 
     func appURL(prompt: String) -> URL? {
         switch self {
         case .claudeChat: return website
-        case .gemini: return URL(string: "https://gemini.google.com/app/download/ios")
+        case .gemini: return nil
         case .claudeCode:
             let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
             guard let query = prompt.addingPercentEncoding(withAllowedCharacters: allowed), query.utf8.count <= 8000 else { return nil }
@@ -44,6 +44,7 @@ extension ExternalDestination {
         prompt: String, canOpen: (URL) -> Bool,
         open: (URL, Bool) async -> Bool
     ) async -> Bool {
+        guard let website else { return false }
         if let app = appURL(prompt: prompt), self != .claudeCode || canOpen(app) {
             if await open(app, self != .claudeCode) { return true }
         }
@@ -120,7 +121,8 @@ struct ExternalHandoffView: View {
                 accepted = await session.destination.openOfficial(prompt: session.prompt, canOpen: { app.canOpenURL($0) }) { url, universalOnly in
                     await app.open(url, options: universalOnly ? [.universalLinksOnly: true] : [:])
                 }
-            } else { accepted = await app.open(session.destination.website) }
+            } else if let site = session.destination.website { accepted = await app.open(site) }
+            else { accepted = false }
             if !accepted { failure = "Could not open the official destination. Copy the prompt and try the provider website from your browser." }
         }
     }

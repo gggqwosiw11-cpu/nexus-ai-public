@@ -55,7 +55,7 @@ jobs:
                    -only-testing:NexusAIUITests/WorkspaceUITests/testWorkspaceSwipeOpensClosesAndReturnsAfterShortDrag
                    -only-testing:NexusAIUITests/WorkspaceUITests/testScaleAndKeyboardKeepDraft
                    -only-testing:NexusAIUITests/WorkspaceUITests/testGlassTranscriptAndModelSelector
-                   -only-testing:NexusAIUITests/WorkspaceUITests/testOfficialGeminiHandoffCopiesAndImportsResponse
+                   -only-testing:NexusAIUITests/WorkspaceUITests/testGeminiCanSwitchBetweenAPIAndVPS
                    -only-testing:NexusAIUITests/WorkspaceUITests/testLongChatContentStaysAboveComposer
                    -only-testing:NexusAIUITests/WorkspaceUITests/testCameraShowsUnavailableStateOnSimulator)
           fi

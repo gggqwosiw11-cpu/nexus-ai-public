@@ -265,7 +265,13 @@ private struct MessageView: View {
 
     private var providerName: String {
         if case .official(let destination) = message.hybridRoute { return destination.name }
-        return message.providerName ?? message.provider?.name ?? "Assistant"
+        if let name = message.providerName { return name }
+        switch message.provider {
+        case .openAI: return "ChatGPT"
+        case .anthropic: return "Claude"
+        case .gemini: return "Gemini"
+        case nil: return "Assistant"
+        }
     }
 
     private var routeLabel: Text? {
@@ -273,8 +279,11 @@ private struct MessageView: View {
         switch message.hybridRoute {
         case .official: return message.role == .assistant ? Text("Externally generated · Official App") : Text("Official App")
         case .custom: return Text("Custom API · API billing")
+        case .vps:
+            let provider = message.provider == .openAI ? "ChatGPT" : "Gemini"
+            return Text("\(provider) · VPS")
         case nil:
-            if message.provider == .openAI { return message.openAIBilling == .chatGPTPlan ? Text("ChatGPT plan") : Text("OpenAI API key") }
+            if message.provider == .openAI { return message.openAIBilling == .chatGPTPlan ? Text("ChatGPT plan") : Text("ChatGPT · API") }
             return message.provider == nil ? nil : Text("Native API · API billing")
         }
     }

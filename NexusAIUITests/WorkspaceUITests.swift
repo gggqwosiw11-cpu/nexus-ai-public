@@ -243,35 +243,28 @@ final class WorkspaceUITests: XCTestCase {
         XCTAssertEqual(value.label, expected)
     }
 
-    func testOfficialGeminiHandoffCopiesAndImportsResponse() {
+    func testGeminiCanSwitchBetweenAPIAndVPS() {
         let app = XCUIApplication()
         app.launchArguments += ["--ui-testing", "-AppleLanguages", "(en)"]
         app.launch()
         app.buttons["modelSelector"].tap()
         app.buttons["Gemini"].tap()
-        app.buttons["official-option-gemini"].tap()
-        let field = app.textFields["messageInput"].firstMatch
-        let composer = field.exists ? field : app.textViews["messageInput"].firstMatch
-        XCTAssertTrue(composer.waitForExistence(timeout: 5))
-        composer.tap()
-        composer.typeText("Fixture prompt")
-        app.buttons["Send message"].tap()
-        let copy = app.buttons["Copy Prompt"]
-        XCTAssertTrue(copy.waitForExistence(timeout: 5))
-        copy.tap()
-        XCTAssertTrue(app.buttons["Prompt copied"].exists)
-        let response = app.textViews["Response to import"]
-        if !response.isHittable { app.swipeUp() }
-        response.tap()
-        response.typeText("Fixture external response")
-        XCTAssertEqual(response.value as? String, "Fixture external response")
-        let confirm = app.buttons["Confirm Import"]
-        if !confirm.isHittable { app.swipeUp() }
-        confirm.tap()
-        XCTAssertTrue(app.buttons["assistantMessageOptions"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.staticTexts["Externally generated · Official App"].exists)
-        app.buttons["assistantMessageOptions"].tap()
-        XCTAssertTrue(app.staticTexts["Externally generated · Official App"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["modelRoute"].waitForExistence(timeout: 5))
+        app.buttons["VPS"].tap()
+        XCTAssertTrue(app.buttons["setupVPSFromModels"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["official-option-gemini"].exists)
+        capture("40-gemini-vps", in: app)
+
+        app.buttons["API"].tap()
+        XCTAssertTrue(app.buttons["model-option-gemini-fixture"].waitForExistence(timeout: 5))
+        app.buttons["ChatGPT"].tap()
+        app.buttons["VPS"].tap()
+        let setup = app.buttons["setupVPSFromModels"]
+        XCTAssertTrue(setup.waitForExistence(timeout: 5))
+        capture("41-chatgpt-vps", in: app)
+        setup.tap()
+        XCTAssertTrue(app.buttons["Import connection file"].waitForExistence(timeout: 5))
+        capture("42-vps-settings", in: app)
     }
 
     func testWorkspaceSidebarReferenceWithChat() {

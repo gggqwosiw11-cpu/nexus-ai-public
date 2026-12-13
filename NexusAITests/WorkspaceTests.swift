@@ -147,13 +147,13 @@ final class WorkspaceTests: XCTestCase {
         let repository = try WorkspaceRepository(directory: path)
         let model = try WorkspaceModel(repository: repository, credentials: FixtureCredentials(), providers: [])
         XCTAssertEqual(model.preferences.effectiveInterfaceScale, 100)
-        model.selectModel(provider: .gemini, id: "gemini", route: .official(.gemini))
+        model.selectModel(provider: .gemini, id: "auto", route: .vps)
         model.draft = "Keep this draft"
         for value in stride(from: 50, through: 120, by: 5) {
             model.setInterfaceScale(value)
             XCTAssertEqual(model.preferences.effectiveInterfaceScale, value)
             XCTAssertEqual(try repository.preferences().effectiveInterfaceScale, value)
-            XCTAssertEqual(model.draftHybridRoute, .official(.gemini))
+            XCTAssertEqual(model.draftHybridRoute, .vps)
             XCTAssertEqual(model.draft, "Keep this draft")
         }
         XCTAssertEqual(try WorkspaceRepository(directory: path).preferences().effectiveInterfaceScale, 120)

@@ -48,6 +48,7 @@ enum ExternalDestination: String, Codable, CaseIterable, Identifiable {
 enum HybridRoute: Codable, Equatable {
     case official(ExternalDestination)
     case custom(UUID)
+    case vps
 }
 
 struct PendingHandoff: Codable, Equatable, Identifiable {
@@ -128,6 +129,7 @@ struct Conversation: Codable, Identifiable, Equatable {
         return false
     }
     var routeName: String {
+        if hybridRoute == .vps { return provider == .openAI ? "ChatGPT · VPS" : "Gemini · VPS" }
         if case .official(let destination) = hybridRoute { return destination.name }
         return providerName ?? provider.name
     }

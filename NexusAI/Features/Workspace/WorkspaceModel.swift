@@ -93,13 +93,30 @@ final class WorkspaceModel: ObservableObject {
         draftPersistenceReady = true
     }
 
+    @Published private(set) var vpsConfigured = (try? VPSConnection.load()) != nil
+    var usesVPS: Bool { draftHybridRoute == .vps && draftProvider != .anthropic }
+
+    func configureVPS(_ connection: VPSConnection?) async throws {
+        if let connection {
+            let response = try await VPSClient(connection).call("health")
+            guard response["service"] as? String == "nexus-chat-v1" else { throw VPSFailure.invalid }
+            try KeychainCredentials().set(JSONEncoder().encode(connection), account: VPSConnection.account)
+        } else {
+            try KeychainCredentials().remove(account: VPSConnection.account)
+        }
+        vpsConfigured = connection != nil
+    }
+
     var model: AIModel? {
+        if usesVPS {
+            return AIModel(provider: draftProvider, id: "auto", name: "VPS", summary: "Web chat", vision: true)
+        }
         if case .custom = draftHybridRoute { return draftCustomProvider?.models.first { $0.id == draftModel }?.choice }
         if draftHybridRoute != nil { return nil }
         return catalog(for: draftProvider, openAIBilling: draftOpenAIBilling).first { $0.id == draftModel }
     }
     var officialDestination: ExternalDestination? {
-        if case .official(let destination) = draftHybridRoute { return destination }
+        if case .official(let destination) = draftHybridRoute, destination != .gemini { return destination }
         return nil
     }
     var draftCustomProvider: CustomProvider? {
@@ -107,7 +124,8 @@ final class WorkspaceModel: ObservableObject {
         return customProviders.first { $0.id == id }
     }
     var draftProviderName: String {
-        officialDestination?.name ?? draftCustomProvider?.name ?? activeConversation?.providerName ?? draftProvider.name
+        if usesVPS { return draftProvider == .openAI ? "ChatGPT" : "Gemini" }
+        return officialDestination?.name ?? draftCustomProvider?.name ?? activeConversation?.providerName ?? draftProvider.name
     }
     var openAIBilling: OpenAIBilling { preferences.openAIBilling ?? .apiKey }
     var usesChatGPTPlan: Bool { draftHybridRoute == nil && draftProvider == .openAI && draftOpenAIBilling == .chatGPTPlan }
@@ -124,6 +142,7 @@ final class WorkspaceModel: ObservableObject {
 
     private var canRequestGeneration: Bool {
         guard generation == nil, model != nil else { return false }
+        if usesVPS { return vpsConfigured }
         if case .custom = draftHybridRoute {
             return draftCustomProvider?.enabled == true && draftCustomProvider?.credentialID != nil
         }
@@ -212,8 +231,10 @@ final class WorkspaceModel: ObservableObject {
 
     func selectModel(provider: ProviderID, id: String, route: HybridRoute? = nil, name: String? = nil) {
         guard generation == nil else { return }
+        guard route != .official(.gemini), route != .vps || provider != .anthropic else { return }
         let billing = openAIBilling
         if var conversation = activeConversation {
+            if conversation.pendingHandoff?.destination == .gemini { conversation.pendingHandoff = nil }
             conversation.provider = provider
             conversation.model = id
             conversation.openAIBilling = route == nil && provider == .openAI ? billing : nil
@@ -228,7 +249,7 @@ final class WorkspaceModel: ObservableObject {
         draftModel = id
         draftOpenAIBilling = billing
         draftHybridRoute = route
-        if officialDestination != nil { agentEnabled = false }
+        if officialDestination != nil || usesVPS { agentEnabled = false }
     }
 
     func updatePreferences(_ updated: Preferences) {
@@ -506,13 +527,14 @@ final class WorkspaceModel: ObservableObject {
         guard reply.openAIBilling != .chatGPTPlan || usesChatGPTPlan else { return nil }
         let user = messages[messages.count - 2]
         guard user.role == .user, !user.attachments.isEmpty else { return nil }
-        return reply.id
+        return reply.hybridRoute == .vps ? nil : reply.id
     }
 
     func send(retryingPhotoReply retryID: UUID? = nil) {
         guard generation == nil else { return }
         if let retryID, retryID != retryablePhotoReply { return }
         if let officialDestination { startHandoff(officialDestination); return }
+        if usesVPS { sendToVPS(); return }
         do {
             guard !billingMismatch else { throw ChatGPTPlanError.billingMismatch }
             let plan = usesChatGPTPlan
@@ -841,8 +863,73 @@ extension WorkspaceModel {
     }
 
     var pendingHandoff: HandoffPresentation? {
-        guard let conversation = activeConversation, let session = conversation.pendingHandoff else { return nil }
+        guard let conversation = activeConversation, let session = conversation.pendingHandoff, session.destination != .gemini else { return nil }
         return HandoffPresentation(conversationID: conversation.id, session: session)
+    }
+
+    private func sendToVPS() {
+        do {
+            guard let config = try VPSConnection.load() else { throw VPSFailure.setup }
+            let input = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !input.isEmpty || !images.isEmpty else { return }
+            var chat = activeConversation ?? Conversation(title: makeTitle(input), provider: draftProvider,
+                model: "auto", projectID: draftProject, settings: conversationSettings, hybridRoute: .vps)
+            chat.modified = Date()
+            let user = Message(role: .user, text: input, date: chat.modified, attachments: images.map(\.attachment),
+                               provider: draftProvider, model: "auto", hybridRoute: .vps)
+            let assistant = Message(role: .assistant, text: "", date: chat.modified.addingTimeInterval(0.001),
+                                    status: .generating, provider: draftProvider, model: "auto", hybridRoute: .vps)
+            let turn = ChatRequest.Turn(role: .user, text: input, images: images.map(\.data))
+            try repository.saveTurn(chat, user: user, assistant: assistant, images: images)
+            clearSentDraft()
+            activeConversation = chat
+            messages.append(contentsOf: [user, assistant])
+            rememberConversation(chat.id)
+            followVPS(VPSClient(config), chat: chat, assistant: assistant, turn: turn)
+            try refresh()
+        } catch { report(error) }
+    }
+
+    func resumeVPS() {
+        guard generation == nil, usesVPS, let chat = activeConversation, var last = messages.last,
+              last.role == .assistant, last.hybridRoute == .vps, last.status == .interrupted,
+              let config = try? VPSConnection.load() else { return }
+        last.status = .generating
+        last.generationError = nil
+        messages[messages.count - 1] = last
+        followVPS(VPSClient(config), chat: chat, assistant: last, turn: nil)
+    }
+
+    private func followVPS(_ client: VPSClient, chat: Conversation, assistant: Message, turn: ChatRequest.Turn?) {
+        activeGeneration = chat.id
+        response.reset()
+        var result = assistant
+        flushPartial = {
+            do { try self.repository.saveMessage(result, in: chat.id) }
+            catch { self.report(error) }
+        }
+        generation = Task {
+            defer { flushPartial = nil; generation = nil; activeGeneration = nil }
+            do {
+                let finalText = try await client.run(id: assistant.id, conversation: chat, turn: turn) { text in
+                    guard text != result.text else { return }
+                    result.text = text
+                    self.response.update(text)
+                    self.checkpoint()
+                }
+                result.text = finalText
+                result.status = .complete
+            } catch is CancellationError {
+                result.status = .stopped
+                Task { _ = try? await client.call("jobs/" + assistant.id.uuidString, method: "DELETE") }
+            } catch {
+                let resumable = (error as? VPSFailure) == .offline || (error as? VPSFailure) == .interrupted
+                result.status = resumable ? .interrupted : .failed
+                result.generationError = resumable ? VPSFailure.interrupted.localizedDescription : error.localizedDescription
+            }
+            checkpoint()
+            if let index = messages.firstIndex(where: { $0.id == assistant.id }) { messages[index] = result }
+        }
     }
 
     private func startHandoff(_ destination: ExternalDestination) {

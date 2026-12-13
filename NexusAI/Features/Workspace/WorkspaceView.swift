@@ -147,8 +147,9 @@ struct WorkspaceView: View {
         .task {
             if model.openAIBilling == .chatGPTPlan { await model.refreshChatGPTModels() }
         }
+        .task(id: model.activeConversation?.id) { model.resumeVPS() }
         .onChange(of: scenePhase) { phase in
-            if phase != .active { model.checkpoint() }
+            if phase != .active { model.checkpoint() } else { model.resumeVPS() }
         }
     }
 
@@ -241,7 +242,7 @@ struct WorkspaceView: View {
                     sheet = .models
                 }
                 Spacer(minLength: 0)
-                if model.officialDestination == nil {
+                if model.officialDestination == nil && !model.usesVPS {
                     GlassIconButton(symbol: "wand.and.stars", label: "Agent mode", filled: model.agentEnabled, quiet: true) {
                         model.agentEnabled.toggle()
                     }
@@ -274,7 +275,7 @@ struct WorkspaceView: View {
                         .multilineTextAlignment(.center)
                         .accessibilityAddTraits(.isHeader)
                 }
-                if !model.connectedKeys.contains(model.draftProvider) {
+                if model.usesVPS ? !model.vpsConfigured : !model.connectedKeys.contains(model.draftProvider) {
                     Button { sheet = .settings } label: {
                         Label("Connect a provider", systemImage: "link")
                             .workspaceFont(.subheadline, weight: .semibold)

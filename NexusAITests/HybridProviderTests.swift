@@ -3,6 +3,36 @@ import Security
 @testable import NexusAI
 
 final class HybridProviderTests: XCTestCase {
+    @MainActor
+    func testVPSUsesHTTPSAndResumesWithoutResending() async throws {
+        var config = VPSConnection(endpoint: "http://example.org", fingerprint: String(repeating: "a", count: 64),
+                                   token: String(repeating: "fixture-", count: 5))
+        XCTAssertNil(config.baseURL)
+        config.endpoint = "https://example.org:8443"
+        let transport = HybridTransport()
+        transport.reply = ["status": "done", "text": "Result"]
+        let client = VPSClient(config, transport: transport)
+        for provider in [ProviderID.openAI, .gemini] {
+            let chat = Conversation(title: "Private", provider: provider, model: "auto", hybridRoute: .vps)
+            let id = UUID()
+            let turn = ChatRequest.Turn(role: .user, text: "Hello", images: [])
+            let reply = try await client.run(id: id, conversation: chat, turn: turn) { _ in }
+            XCTAssertEqual(reply, "Result")
+            let put = try XCTUnwrap(transport.requests.last)
+            XCTAssertEqual(put.httpMethod, "PUT")
+            XCTAssertEqual(put.url?.path, "/v1/jobs/" + id.uuidString)
+            XCTAssertEqual(put.value(forHTTPHeaderField: "Authorization"), "Bearer " + config.token)
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(put.httpBody)) as? JSONObject)
+            XCTAssertEqual(body["service"] as? String, provider.rawValue)
+            XCTAssertEqual(body["thread"] as? String, chat.id.uuidString)
+            _ = try await client.run(id: id, conversation: chat, turn: nil) { _ in }
+            XCTAssertEqual(transport.requests.last?.url, put.url)
+            XCTAssertEqual(transport.requests.last?.httpMethod, "GET")
+            XCTAssertNil(transport.requests.last?.httpBody)
+        }
+        XCTAssertEqual(transport.requests.count, 4)
+    }
+
     func testCustomKeychainRoundTripUsesDeviceOnlyProtection() throws {
         let store = KeychainCredentials()
         let id = UUID()
@@ -36,7 +66,7 @@ final class HybridProviderTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let repository = try WorkspaceRepository(directory: directory)
         let workspace = try WorkspaceModel(repository: repository, credentials: HybridNativeCredentials(), providers: [])
-        workspace.selectModel(provider: .gemini, id: ExternalDestination.gemini.rawValue, route: .official(.gemini))
+        workspace.selectModel(provider: .anthropic, id: ExternalDestination.claudeChat.rawValue, route: .official(.claudeChat))
         workspace.draft = "Prompt on this phone"
         workspace.send()
         let pending = try XCTUnwrap(workspace.displayedHandoff)
@@ -48,12 +78,12 @@ final class HybridProviderTests: XCTestCase {
         let restoredHandoff = try XCTUnwrap(restored.pendingHandoff)
         XCTAssertEqual(restoredHandoff.id, pending.id)
         XCTAssertEqual(restoredHandoff.session.prompt, "Prompt on this phone")
-        try restored.finishHandoff(restoredHandoff, response: "Copied reply", model: "Gemini Test")
+        try restored.finishHandoff(restoredHandoff, response: "Copied reply", model: "Claude Test")
         XCTAssertThrowsError(try restored.finishHandoff(restoredHandoff, response: "Duplicate", model: ""))
         let messages = try reopened.messages(in: pending.conversationID)
         XCTAssertEqual(messages.map(\.text), ["Prompt on this phone", "Copied reply"])
-        XCTAssertEqual(messages.last?.hybridRoute, .official(.gemini))
-        XCTAssertEqual(messages.last?.model, "Gemini Test")
+        XCTAssertEqual(messages.last?.hybridRoute, .official(.claudeChat))
+        XCTAssertEqual(messages.last?.model, "Claude Test")
         XCTAssertNil(restored.pendingHandoff)
 
         restored.draft = "Keep this prompt"
@@ -69,7 +99,7 @@ final class HybridProviderTests: XCTestCase {
         let url = try XCTUnwrap(ExternalDestination.claudeCode.appURL(prompt: text))
         XCTAssertEqual(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first?.value, text)
         XCTAssertTrue(url.absoluteString.contains("C%2B%2B"))
-        for destination in [ExternalDestination.gemini, .claudeChat, .claudeCode] {
+        for destination in [ExternalDestination.claudeChat, .claudeCode] {
             var opens: [(URL, Bool)] = []
             let success = await destination.openOfficial(prompt: text, canOpen: { _ in true }) { url, universalOnly in
                 opens.append((url, universalOnly))
@@ -212,11 +242,13 @@ private final class HybridKeychainFixture: CustomCredentialStore {
 
 private final class HybridTransport: ProviderTransport {
     var requests: [URLRequest] = []
+    var reply: JSONObject?
     var failure: ProviderError?
 
     func json(_ request: URLRequest) async throws -> JSONObject {
         requests.append(request)
         if let failure { throw failure }
+        if let reply { return reply }
         return ["data": [["id": "model-one"], ["id": "model-two"]]]
     }
 

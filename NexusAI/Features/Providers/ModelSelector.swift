@@ -8,13 +8,36 @@ struct ModelSelector: View {
     @State private var showCustom: Bool?
     @State private var query = ""
     @State private var showProviderSettings = false
+    @State private var showVPSSettings = false
 
     private var currentProvider: ProviderID { provider ?? model.draftProvider }
     private var selectingCustom: Bool { showCustom ?? (model.draftCustomProvider != nil) }
-    private var selectingChatGPTPlan: Bool { currentProvider == .openAI && model.openAIBilling == .chatGPTPlan }
+    private var currentProviderUsesVPS: Bool { model.usesVPS && currentProvider == model.draftProvider }
     private func key(_ option: AIModel) -> String {
-        let route = option.provider == .openAI && model.openAIBilling == .chatGPTPlan ? "plan" : "api"
-        return "\(option.provider.rawValue)/\(route)/\(option.id)"
+        "\(option.provider.rawValue)/api/\(option.id)"
+    }
+
+    private var canChooseRoute: Bool { currentProvider == .openAI || currentProvider == .gemini }
+
+    private var routeBinding: Binding<String> {
+        Binding(get: { currentProviderUsesVPS ? "vps" : "api" }, set: chooseRoute)
+    }
+
+    private func chooseRoute(_ route: String) {
+        guard canChooseRoute, model.activeGeneration == nil else { return }
+        if route == "vps" {
+            model.selectModel(provider: currentProvider, id: "auto", route: .vps)
+        } else {
+            if currentProvider == .openAI { model.chooseOpenAIBilling(.apiKey) }
+            let catalog = model.catalog(for: currentProvider, openAIBilling: .apiKey)
+            let preferred = currentProvider == model.preferences.provider ? model.preferences.model : ""
+            let id = catalog.first(where: { $0.id == preferred })?.id ?? catalog.first?.id ?? ""
+            model.selectModel(provider: currentProvider, id: id)
+        }
+    }
+
+    private func providerTitle(_ provider: ProviderID) -> String {
+        provider == .openAI ? "ChatGPT" : provider.name
     }
 
     private func favorite(_ option: AIModel) -> Bool {
@@ -23,8 +46,8 @@ struct ModelSelector: View {
 
     private func choices(for provider: ProviderID) -> [AIModel] {
         let recent = model.conversations.filter { $0.provider == provider && $0.hybridRoute == nil }.prefix(10).map(\.model)
-        return model.catalog(for: provider).filter {
-            matches($0.name) || matches($0.id) || matches(provider.name)
+        return model.catalog(for: provider, openAIBilling: .apiKey).filter {
+            matches($0.name) || matches($0.id) || matches(provider.name) || matches(providerTitle(provider))
         }.sorted { lhs, rhs in
             if favorite(lhs) != favorite(rhs) { return favorite(lhs) }
             return (recent.firstIndex(of: lhs.id) ?? Int.max) < (recent.firstIndex(of: rhs.id) ?? Int.max)
@@ -42,7 +65,7 @@ struct ModelSelector: View {
                     if query.isEmpty {
                         GlassSegmentedControl(title: "Provider", selection: Binding(
                             get: { currentProvider }, set: { provider = $0; showCustom = false }
-                        ), options: ProviderID.allCases.map { GlassChoice(id: $0, label: Text($0.name)) })
+                        ), options: ProviderID.allCases.map { GlassChoice(id: $0, label: Text(providerTitle($0))) })
                         GlassActionRow(title: "Custom Providers", symbol: "server.rack") { showCustom = true }
                             .accessibilityAddTraits(selectingCustom ? .isSelected : [])
                         if selectingCustom { customModels } else { models }
@@ -50,9 +73,9 @@ struct ModelSelector: View {
                         let providers = ProviderID.allCases.filter { !choices(for: $0).isEmpty }
                         ForEach(providers) { provider in
                             HStack {
-                                Text(provider.name).workspaceFont(.subheadline, weight: .semibold)
+                                Text(providerTitle(provider)).workspaceFont(.subheadline, weight: .semibold)
                                 Spacer()
-                                Text(provider == .openAI && model.openAIBilling == .chatGPTPlan ? "ChatGPT plan" : "Native API")
+                                Text("API")
                                     .workspaceFont(.caption).foregroundStyle(style.secondary)
                             }
                             ForEach(choices(for: provider)) { option in modelRow(option) }
@@ -69,46 +92,78 @@ struct ModelSelector: View {
             .scrollDismissesKeyboard(.interactively)
         }
         .sheet(isPresented: $showProviderSettings) { SettingsView(model: model) }
-        .workspaceErrors(model, enabled: !showProviderSettings)
+        .sheet(isPresented: $showVPSSettings) { VPSSettingsView(model: model) }
+        .workspaceErrors(model, enabled: !showProviderSettings && !showVPSSettings)
     }
 
     private var models: some View {
         VStack(alignment: .leading, spacing: 10) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) {
-                    providerHeading.fixedSize()
-                    Spacer(minLength: 4)
-                    billingLabel.workspaceFont(.caption).foregroundStyle(style.secondary).fixedSize()
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    providerHeading
-                    billingLabel.workspaceFont(.caption).foregroundStyle(style.secondary).compactControlLabel()
-                }
+            if canChooseRoute {
+                GlassSegmentedControl(title: "Route", selection: routeBinding, options: [
+                    .init(id: "api", label: Text("API")),
+                    .init(id: "vps", label: Text("VPS"))
+                ])
+                .disabled(model.activeGeneration != nil)
+                .accessibilityIdentifier("modelRoute")
             }
-            .padding(.horizontal, 4)
-            ForEach(ExternalDestination.allCases.filter { $0.provider == currentProvider && matches($0.name) }) { destination in
-                routeRow(destination.name, detail: "Subscription / Official App", symbol: "arrow.up.right.square",
-                         selected: model.draftHybridRoute == .official(destination)) {
-                    model.selectModel(provider: destination.provider, id: destination.rawValue, route: .official(destination))
-                    dismiss()
-                }
-                .accessibilityIdentifier("official-option-\(destination.rawValue)")
-            }
-            let choices = self.choices(for: currentProvider)
-            if choices.isEmpty {
-                GlassCard {
-                    VStack(alignment: .leading, spacing: 12) {
-                        (query.isEmpty ? Text("No models available") : Text("No matching models"))
-                            .workspaceFont(.subheadline).foregroundStyle(style.secondary)
-                        if selectingChatGPTPlan || !model.connectedKeys.contains(currentProvider) {
-                            GlassButton(title: "Provider settings", symbol: "gearshape") { showProviderSettings = true }
-                        }
+            if currentProviderUsesVPS {
+                if model.vpsConfigured {
+                    GlassCard {
+                        Label("\(providerTitle(currentProvider)) · VPS", systemImage: "server.rack")
+                            .workspaceFont(.subheadline, weight: .medium)
+                            .padding(.vertical, 12)
                     }
-                    .padding(.vertical, 12)
+                    .accessibilityIdentifier("vpsRouteReady")
+                } else {
+                    GlassCard {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("\(providerTitle(currentProvider)) through your VPS")
+                                .workspaceFont(.subheadline, weight: .semibold)
+                            Text("Connect your VPS to send messages with your \(providerTitle(currentProvider)) account.")
+                                .workspaceFont(.caption).foregroundStyle(style.secondary)
+                            GlassButton(title: "Set up VPS", symbol: "server.rack") { showVPSSettings = true }
+                                .accessibilityIdentifier("setupVPSFromModels")
+                        }
+                        .padding(.vertical, 10)
+                    }
                 }
             } else {
-                LazyVStack(spacing: 8) {
-                    ForEach(choices) { model in modelRow(model) }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) {
+                        providerHeading.fixedSize()
+                        Spacer(minLength: 4)
+                        billingLabel.workspaceFont(.caption).foregroundStyle(style.secondary).fixedSize()
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        providerHeading
+                        billingLabel.workspaceFont(.caption).foregroundStyle(style.secondary).compactControlLabel()
+                    }
+                }
+                .padding(.horizontal, 4)
+                ForEach(ExternalDestination.allCases.filter { $0.provider == currentProvider && currentProvider == .anthropic && matches($0.name) }) { destination in
+                    routeRow(destination.name, detail: "Subscription / Official App", symbol: "arrow.up.right.square",
+                             selected: model.draftHybridRoute == .official(destination)) {
+                        model.selectModel(provider: destination.provider, id: destination.rawValue, route: .official(destination))
+                        dismiss()
+                    }
+                    .accessibilityIdentifier("official-option-\(destination.rawValue)")
+                }
+                let choices = self.choices(for: currentProvider)
+                if choices.isEmpty {
+                    GlassCard {
+                        VStack(alignment: .leading, spacing: 12) {
+                            (query.isEmpty ? Text("No models available") : Text("No matching models"))
+                                .workspaceFont(.subheadline).foregroundStyle(style.secondary)
+                            if !model.connectedKeys.contains(currentProvider) {
+                                GlassButton(title: "Provider settings", symbol: "gearshape") { showProviderSettings = true }
+                            }
+                        }
+                        .padding(.vertical, 12)
+                    }
+                } else {
+                    LazyVStack(spacing: 8) {
+                        ForEach(choices) { model in modelRow(model) }
+                    }
                 }
             }
         }
@@ -128,6 +183,7 @@ struct ModelSelector: View {
             model.draftProvider == option.provider && model.draftModel == option.id
         return HStack(spacing: 4) {
             Button {
+                if option.provider == .openAI { model.chooseOpenAIBilling(.apiKey) }
                 model.selectModel(provider: option.provider, id: option.id)
                 dismiss()
             } label: {
@@ -152,8 +208,7 @@ struct ModelSelector: View {
     }
 
     private var billingLabel: Text {
-        if selectingChatGPTPlan { return Text("ChatGPT plan") }
-        return Text("Native API")
+        return currentProviderUsesVPS ? Text("VPS") : Text("API")
     }
 
     private var customModels: some View {
@@ -163,7 +218,7 @@ struct ModelSelector: View {
                 GlassButton(title: "Provider settings", symbol: "gearshape") { showProviderSettings = true }
             }
             ForEach(available) { provider in
-                let choices = provider.models.filter { matches($0.id) || matches(provider.name) }
+                let choices = provider.models.filter { matches($0.id) || matches(provider.name) || matches(providerTitle(provider)) }
                 if !choices.isEmpty {
                     Text(provider.name).workspaceFont(.subheadline, weight: .semibold).padding(.top, 6)
                     ForEach(choices.sorted { lhs, rhs in
@@ -212,34 +267,29 @@ struct HeaderModelSelector: View {
     private var providerName: Text {
         if model.draftCustomProvider != nil { return Text(verbatim: model.draftProviderName) }
         switch model.draftProvider {
-        case .openAI: return Text("OpenAI")
+        case .openAI: return Text("ChatGPT")
         case .anthropic: return Text("Claude")
         case .gemini: return Text("Gemini")
         }
     }
 
     private var selectedModel: Text {
+        if model.usesVPS { return Text("VPS") }
         if model.officialDestination != nil { return Text("Official App") }
         if let selected = model.model { return Text(verbatim: selected.name) }
         return Text("Select model")
     }
 
     private var billingLabel: Text {
+        if model.usesVPS { return Text("VPS") }
         if model.officialDestination != nil { return Text("Subscription / Official App") }
         if case .custom = model.draftHybridRoute {
             return model.draftCustomProvider?.enabled == true ? Text("Custom API · API billing") : Text("Custom API unavailable")
         }
-        if model.billingMismatch {
-            return model.usesChatGPTPlan ? Text("ChatGPT plan · select an API model")
-                : Text("OpenAI API key · select a plan model")
-        }
-        if model.usesChatGPTPlan {
-            return model.canUseChatGPTPlan ? Text("Using ChatGPT plan") : Text("ChatGPT plan unavailable")
-        }
         switch model.draftProvider {
-        case .openAI: return Text("OpenAI API key · API billing")
-        case .anthropic: return Text("Anthropic API key")
-        case .gemini: return Text("Gemini API key")
+        case .openAI: return Text("ChatGPT · API")
+        case .anthropic: return Text("Claude · API")
+        case .gemini: return Text("Gemini · API")
         }
     }
 
