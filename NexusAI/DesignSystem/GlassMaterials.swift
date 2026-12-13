@@ -21,14 +21,19 @@ enum GlassMaterial: Equatable {
 
     func blur(dark: Bool) -> UIBlurEffect.Style {
         switch (self, dark) {
-        case (.clear, true): return .systemUltraThinMaterialDark
-        case (.clear, false): return .systemUltraThinMaterialLight
-        case (.frosted, true): return .systemThickMaterialDark
-        case (.frosted, false): return .systemThickMaterialLight
+        case (.clear, true): return .systemThinMaterialDark
+        case (.clear, false): return .systemThinMaterialLight
+        case (.frosted, true): return .systemMaterialDark
+        case (.frosted, false): return .systemMaterialLight
         }
     }
 
-    var tint: Double { self == .clear ? 0.12 : 0.20 }
+    func tint(_ style: WorkspaceStyle) -> Color {
+        switch self {
+        case .clear: return Color.white.opacity(style.dark ? 0.045 : 0.24)
+        case .frosted: return style.panel.opacity(style.dark ? 0.32 : 0.42)
+        }
+    }
 }
 
 struct GlassContour: InsettableShape {
@@ -79,16 +84,16 @@ struct GlassBackground: View {
             ZStack {
                 style.background
                 LinearGradient(
-                    colors: style.dark ? [Color(hex: 0x242529), Color(hex: 0x0B0B0D)] : [.white, Color(hex: 0xDADBE0)],
+                    colors: style.dark ? [Color(hex: 0x242830), Color(hex: 0x090A0E)] : [.white, Color(hex: 0xD3D9E3)],
                     startPoint: .topLeading, endPoint: .bottomTrailing
                 )
                 RadialGradient(
-                    colors: [.white.opacity(style.dark ? 0.09 : 0.65), .clear],
-                    center: UnitPoint(x: 0.89, y: 0.18), startRadius: 12, endRadius: proxy.size.width * 0.8
+                    colors: [Color(hex: 0xC5D8F3).opacity(style.dark ? 0.16 : 0.54), .clear],
+                    center: UnitPoint(x: 0.92, y: 0.06), startRadius: 12, endRadius: proxy.size.width * 0.8
                 )
                 RadialGradient(
-                    colors: [.white.opacity(style.dark ? 0.04 : 0.50), .clear],
-                    center: UnitPoint(x: 0.07, y: 0.84), startRadius: 4, endRadius: proxy.size.width * 0.75
+                    colors: [Color(hex: 0xB4C7E4).opacity(style.dark ? 0.12 : 0.42), .clear],
+                    center: UnitPoint(x: 0.02, y: 0.96), startRadius: 4, endRadius: proxy.size.width * 0.75
                 )
             }
         }
@@ -112,9 +117,9 @@ struct GlassSurface: View {
                 shape.fill(material == .frosted ? style.drawer : style.elevated)
             } else {
                 UIVisualEffectViewRepresentable(style: material.blur(dark: style.dark), radius: radius)
-                shape.fill(style.background.opacity(material.tint))
+                shape.fill(material.tint(style))
             }
-            if radius > 0 {
+            if radius > 0 && !reduceTransparency {
                 GlassReflection(radius: radius, strength: reflectionStrength ?? (material == .clear ? 1 : 0.73))
             }
         }
@@ -132,13 +137,21 @@ struct GlassReflection: View {
         let shape = GlassContour(radius: radius)
         shape
             .fill(LinearGradient(
-                colors: [.white.opacity((style.dark ? 0.10 : 0.45) * strength), .clear],
-                startPoint: .topLeading, endPoint: UnitPoint(x: 0.78, y: 0.76)
+                stops: [
+                    .init(color: .white.opacity((style.dark ? 0.16 : 0.58) * strength), location: 0),
+                    .init(color: .white.opacity((style.dark ? 0.035 : 0.15) * strength), location: 0.52),
+                    .init(color: .clear, location: 1)
+                ],
+                startPoint: .topLeading, endPoint: .bottomTrailing
             ))
             .overlay {
                 shape.strokeBorder(LinearGradient(
-                    colors: [.white.opacity(0.24 * strength), .white.opacity(0.08 * strength),
-                             (style.dark ? Color.white : .black).opacity(0.17 * strength)],
+                    stops: [
+                        .init(color: .white.opacity(0.64 * strength), location: 0),
+                        .init(color: .white.opacity(0.24 * strength), location: 0.28),
+                        .init(color: (style.dark ? Color.white : .black).opacity(0.09 * strength), location: 0.66),
+                        .init(color: (style.dark ? Color.white : .black).opacity(0.32 * strength), location: 1)
+                    ],
                     startPoint: .topLeading, endPoint: .bottomTrailing
                 ), lineWidth: 1)
             }
@@ -182,7 +195,9 @@ struct GlassCardSurface: View {
             .fill(reduceTransparency ? (selected ? style.pressed : style.elevated) :
                 (style.dark ? Color.white.opacity(selected ? 0.14 : 0.04) :
                     .white.opacity(selected ? 0.72 : 0.32)))
-            .overlay { GlassReflection(radius: radius, strength: selected ? 0.72 : 0.46) }
+            .overlay {
+                if !reduceTransparency { GlassReflection(radius: radius, strength: selected ? 0.72 : 0.40) }
+            }
             .accessibilityHidden(true)
             .allowsHitTesting(false)
     }

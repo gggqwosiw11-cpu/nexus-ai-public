@@ -261,7 +261,8 @@ struct GlassSheet<Content: View>: View {
     var body: some View {
         transparentPresentation(
             ZStack {
-                GlassBackground()
+                // On iOS 16.4+ the clear presentation lets the blur sample the actual chat.
+                if #unavailable(iOS 16.4) { GlassBackground() }
                 GlassSurface(material: .frosted, radius: 0).ignoresSafeArea()
                 content
                     .safeAreaInset(edge: .top, spacing: 0) {

@@ -200,7 +200,7 @@ struct WorkspaceView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: style.metric(8)) {
             ZStack {
-                GlassSurface(material: .clear, radius: style.panelRadius, reflectionStrength: 0.62)
+                GlassSurface(material: .frosted, radius: style.panelRadius, reflectionStrength: 0.86)
                 Text(model.activeConversation?.title ?? "Nexus AI")
                     .workspaceFont(.headline, weight: .semibold)
                     .compactControlLabel()

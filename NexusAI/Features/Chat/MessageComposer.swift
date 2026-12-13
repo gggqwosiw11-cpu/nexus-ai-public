@@ -32,8 +32,8 @@ struct GlassComposer: View {
             }
         }
         .background {
-            GlassSurface(material: .clear, radius: style.panelRadius,
-                         reflectionStrength: focused.wrappedValue ? 0.70 : 0.42)
+            GlassSurface(material: .frosted, radius: style.panelRadius,
+                         reflectionStrength: focused.wrappedValue ? 1.0 : 0.82)
                 .animation(reduceMotion ? nil : GlassTokens.contentMotion, value: focused.wrappedValue)
         }
         .onDisappear { dictation.cancel() }
