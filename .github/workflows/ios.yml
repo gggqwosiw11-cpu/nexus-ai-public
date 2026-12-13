@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        phone: [standard]
+        phone: [standard, compact, large]
     runs-on: macos-26
     timeout-minutes: 40
     env:
@@ -49,6 +49,7 @@ jobs:
                  -only-testing:NexusAIUITests/WorkspaceUITests/testLargestTextKeepsComposerControlsReachable)
           if [[ "${{ matrix.phone }}" == standard ]]; then
             tests+=(-only-testing:NexusAITests
+                   -only-testing:NexusAIUITests/WorkspaceUITests/testArtifactLibraryAndEditor
                    -only-testing:NexusAIUITests/ResponsiveAuditUITests/testThemeSwitchUpdatesWorkspaceWithoutRelaunch
                    -only-testing:NexusAIUITests/ResponsiveAuditUITests/testRepeatedColdLaunchesReachChat
                    -only-testing:NexusAIUITests/WorkspaceUITests/testWorkspaceSwipeOpensClosesAndReturnsAfterShortDrag
@@ -74,3 +75,4 @@ jobs:
         with:
           name: NexusAI-Layout-${{ matrix.phone }}
           path: build/evidence
+

@@ -12,10 +12,22 @@ struct ModelSelector: View {
     private var currentProvider: ProviderID { provider ?? model.draftProvider }
     private var selectingCustom: Bool { showCustom ?? (model.draftCustomProvider != nil) }
     private var selectingChatGPTPlan: Bool { currentProvider == .openAI && model.openAIBilling == .chatGPTPlan }
-    private var choices: [AIModel] {
-        let all = model.catalog(for: currentProvider)
-        return query.isEmpty ? all : all.filter {
-            $0.name.localizedCaseInsensitiveContains(query) || $0.id.localizedCaseInsensitiveContains(query)
+    private func key(_ option: AIModel) -> String {
+        let route = option.provider == .openAI && model.openAIBilling == .chatGPTPlan ? "plan" : "api"
+        return "\(option.provider.rawValue)/\(route)/\(option.id)"
+    }
+
+    private func favorite(_ option: AIModel) -> Bool {
+        model.preferences.favoriteModels?.contains(key(option)) == true
+    }
+
+    private func choices(for provider: ProviderID) -> [AIModel] {
+        let recent = model.conversations.filter { $0.provider == provider && $0.hybridRoute == nil }.prefix(10).map(\.model)
+        return model.catalog(for: provider).filter {
+            matches($0.name) || matches($0.id) || matches(provider.name)
+        }.sorted { lhs, rhs in
+            if favorite(lhs) != favorite(rhs) { return favorite(lhs) }
+            return (recent.firstIndex(of: lhs.id) ?? Int.max) < (recent.firstIndex(of: rhs.id) ?? Int.max)
         }
     }
 
@@ -23,16 +35,33 @@ struct ModelSelector: View {
         GlassSheet(title: Text("Models")) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    GlassSegmentedControl(title: "Provider", selection: Binding(
-                        get: { currentProvider }, set: { provider = $0; showCustom = false }
-                    ), options: ProviderID.allCases.map { GlassChoice(id: $0, label: Text($0.name)) })
-                    GlassActionRow(title: "Custom Providers", symbol: "server.rack") { showCustom = true }
-                        .accessibilityAddTraits(selectingCustom ? .isSelected : [])
                     GlassTextField(symbol: "magnifyingglass") {
-                        TextField("Search models", text: $query, prompt: Text("Search models").foregroundColor(style.secondary))
-                            .autocorrectionDisabled()
+                        TextField("Search all models", text: $query)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
                     }
-                    if selectingCustom { customModels } else { models }
+                    if query.isEmpty {
+                        GlassSegmentedControl(title: "Provider", selection: Binding(
+                            get: { currentProvider }, set: { provider = $0; showCustom = false }
+                        ), options: ProviderID.allCases.map { GlassChoice(id: $0, label: Text($0.name)) })
+                        GlassActionRow(title: "Custom Providers", symbol: "server.rack") { showCustom = true }
+                            .accessibilityAddTraits(selectingCustom ? .isSelected : [])
+                        if selectingCustom { customModels } else { models }
+                    } else {
+                        let providers = ProviderID.allCases.filter { !choices(for: $0).isEmpty }
+                        ForEach(providers) { provider in
+                            HStack {
+                                Text(provider.name).workspaceFont(.subheadline, weight: .semibold)
+                                Spacer()
+                                Text(provider == .openAI && model.openAIBilling == .chatGPTPlan ? "ChatGPT plan" : "Native API")
+                                    .workspaceFont(.caption).foregroundStyle(style.secondary)
+                            }
+                            ForEach(choices(for: provider)) { option in modelRow(option) }
+                        }
+                        if providers.isEmpty && !model.customProviders.contains(where: {
+                            $0.enabled && (matches($0.name) || $0.models.contains { matches($0.id) })
+                        }) { Text("No matching models").foregroundStyle(style.secondary) }
+                        customModels
+                    }
                 }
                 .padding(.horizontal, style.gutter)
                 .padding(.vertical, 12)
@@ -65,6 +94,7 @@ struct ModelSelector: View {
                 }
                 .accessibilityIdentifier("official-option-\(destination.rawValue)")
             }
+            let choices = self.choices(for: currentProvider)
             if choices.isEmpty {
                 GlassCard {
                     VStack(alignment: .leading, spacing: 12) {
@@ -94,24 +124,31 @@ struct ModelSelector: View {
     }
 
     private func modelRow(_ option: AIModel) -> some View {
-        let selected = model.draftHybridRoute == nil && !model.billingMismatch && model.draftProvider == currentProvider && model.draftModel == option.id
-        return Button {
-            model.selectModel(provider: currentProvider, id: option.id)
-            dismiss()
-        } label: {
-            HStack(alignment: .top, spacing: 9) {
-                ModelDetails(model: option)
-                Spacer(minLength: 4)
-                if selected { Image(systemName: "checkmark.circle.fill").accessibilityHidden(true) }
+        let selected = model.draftHybridRoute == nil && !model.billingMismatch &&
+            model.draftProvider == option.provider && model.draftModel == option.id
+        return HStack(spacing: 4) {
+            Button {
+                model.selectModel(provider: option.provider, id: option.id)
+                dismiss()
+            } label: {
+                HStack(spacing: 8) {
+                    ModelDetails(model: option)
+                    Spacer(minLength: 0)
+                    if selected { Image(systemName: "checkmark").accessibilityHidden(true) }
+                }
+                .frame(minHeight: 44).contentShape(Rectangle())
             }
-            .padding(13)
-            .foregroundStyle(style.text)
-            .background { GlassCardSurface(selected: selected) }
-            .contentShape(GlassContour(radius: style.cardRadius))
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityIdentifier("model-option-\(option.id)")
+            GlassIconButton(symbol: favorite(option) ? "star.fill" : "star",
+                            label: favorite(option) ? "Remove from favorites" : "Add to favorites", quiet: true) {
+                model.toggleFavorite(key(option))
+            }
         }
+        .padding(.leading, 16).padding(.trailing, 4).padding(.vertical, 12)
+        .foregroundStyle(style.text)
+        .background { GlassCardSurface(selected: selected) }
         .buttonStyle(GlassPress())
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier("model-option-\(option.id)")
     }
 
     private var billingLabel: Text {
@@ -122,7 +159,7 @@ struct ModelSelector: View {
     private var customModels: some View {
         VStack(alignment: .leading, spacing: 10) {
             let available = model.customProviders.filter(\.enabled)
-            if available.isEmpty {
+            if available.isEmpty && query.isEmpty {
                 GlassButton(title: "Provider settings", symbol: "gearshape") { showProviderSettings = true }
             }
             ForEach(available) { provider in

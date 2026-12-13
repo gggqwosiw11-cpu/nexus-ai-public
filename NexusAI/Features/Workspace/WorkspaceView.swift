@@ -24,7 +24,7 @@ struct WorkspaceView: View {
     private enum WorkspaceFocus: Hashable { case toolbar, drawer }
 
     private enum WorkspaceSheet: String, Identifiable {
-        case settings, models, generation
+        case settings, models, generation, artifacts
         var id: String { rawValue }
     }
 
@@ -123,6 +123,7 @@ struct WorkspaceView: View {
             switch sheet {
             case .settings: SettingsView(model: model)
             case .models: ModelSelector(model: model)
+            case .artifacts: ArtifactLibrary(model: model)
             case .generation: ConversationSettingsSheet(model: model)
             }
         }
@@ -138,6 +139,7 @@ struct WorkspaceView: View {
             else { voiceOverFocus = .toolbar }
         }
         .onChange(of: model.draftSessionID) { _ in
+            model.agentEnabled = false
             composerFocused = false
             attachmentPanelDraft = nil
         }
@@ -179,6 +181,11 @@ struct WorkspaceView: View {
             .clipped()
             .animation(reduceMotion ? nil : GlassTokens.contentMotion, value: model.messages.isEmpty)
 
+            if let step = model.agentStep, model.activeGeneration == model.activeConversation?.id {
+                Text(step).workspaceFont(.caption).foregroundStyle(style.secondary)
+            } else if model.agentEnabled && model.officialDestination == nil {
+                Text("Agent · Next message uses two model requests").workspaceFont(.caption).foregroundStyle(style.secondary)
+            }
             GlassComposer(model: model, focused: $composerFocused, attachmentSource: $attachmentSource, openAttachments: {
                 composerFocused = false
                 attachmentPanelDraft = model.draftSessionID
@@ -234,6 +241,18 @@ struct WorkspaceView: View {
                     sheet = .models
                 }
                 Spacer(minLength: 0)
+                if model.officialDestination == nil {
+                    GlassIconButton(symbol: "wand.and.stars", label: "Agent mode", filled: model.agentEnabled, quiet: true) {
+                        model.agentEnabled.toggle()
+                    }
+                    .disabled(model.activeGeneration != nil)
+                    .accessibilityAddTraits(model.agentEnabled ? .isSelected : [])
+                    .accessibilityIdentifier("agentMode")
+                }
+                GlassIconButton(symbol: "square.stack", label: "Artifacts", quiet: true) {
+                    dismissKeyboard()
+                    sheet = .artifacts
+                }.accessibilityIdentifier("artifacts")
             }
             .padding(.leading, style.metric(2))
         }

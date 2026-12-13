@@ -466,6 +466,26 @@ final class WorkspaceUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Field notes"].waitForExistence(timeout: 4))
     }
 
+    func testArtifactLibraryAndEditor() {
+        let app = XCUIApplication()
+        app.launchArguments += ["--ui-testing", "--ui-testing-chat", "-AppleLanguages", "(en)"]
+        app.launch()
+        XCTAssertTrue(app.buttons["artifacts"].waitForExistence(timeout: 10))
+        app.buttons["agentMode"].tap()
+        XCTAssertTrue(app.staticTexts["Agent · Next message uses two model requests"].waitForExistence(timeout: 3))
+        capture("30-agent", in: app)
+        app.buttons["artifacts"].tap()
+        let row = app.buttons["artifactRow"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        capture("31-library", in: app)
+        row.tap()
+        let edit = app.segmentedControls.buttons["Edit source"]
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        edit.tap()
+        XCTAssertTrue(app.textViews["artifactSource"].waitForExistence(timeout: 5))
+        capture("32-editor", in: app)
+    }
+
     func testGlassTranscriptAndModelSelector() {
         let app = XCUIApplication()
         app.launchArguments += ["--ui-testing", "--ui-testing-chat", "-AppleLanguages", "(en)"]

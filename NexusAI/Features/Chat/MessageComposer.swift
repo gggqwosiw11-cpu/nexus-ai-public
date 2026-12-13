@@ -11,6 +11,7 @@ struct GlassComposer: View {
     let openAttachments: () -> Void
     @Environment(\.workspaceStyle) private var style
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var textSize
     @State private var showPhotos = false
     @State private var showCamera = false
@@ -19,6 +20,7 @@ struct GlassComposer: View {
     @State private var selectedImage: StagedImage?
     @State private var showFiles = false
     @State private var attachmentDraft: UUID?
+    @StateObject private var dictation = VoiceDictation()
 
     var body: some View {
         VStack(alignment: .leading, spacing: style.metric(4)) {
@@ -34,6 +36,15 @@ struct GlassComposer: View {
                          reflectionStrength: focused.wrappedValue ? 0.70 : 0.42)
                 .animation(reduceMotion ? nil : GlassTokens.contentMotion, value: focused.wrappedValue)
         }
+        .onDisappear { dictation.cancel() }
+        .onChange(of: model.activeGeneration) { if $0 != nil { dictation.cancel() } }
+        .onChange(of: model.draftSessionID) { _ in dictation.cancel() }
+        .onChange(of: scenePhase) { phase in if phase == .background { dictation.cancel() } }
+        .alert("Dictation unavailable", isPresented: Binding(
+            get: { dictation.error != nil }, set: { if !$0 { dictation.dismissError() } }
+        )) {
+            Button("OK") { dictation.dismissError() }
+        } message: { Text(dictation.error ?? "") }
         .onChange(of: attachmentSource) { source in
             guard let source else { return }
             startAttachment(source)
@@ -44,8 +55,8 @@ struct GlassComposer: View {
                 attach(images)
             }
         }
-        .fileImporter(isPresented: $showFiles, allowedContentTypes: [.image], allowsMultipleSelection: false) { result in
-            importImageFile(result)
+        .fileImporter(isPresented: $showFiles, allowedContentTypes: [.image, .pdf, .text, .sourceCode, .commaSeparatedText, .json, UTType(filenameExtension: "md") ?? .plainText], allowsMultipleSelection: false) { result in
+            importFile(result)
         }
         .fullScreenCover(isPresented: $showCamera) {
             AttachmentCamera(autoSend: autoSendCapture) { photo in
@@ -89,6 +100,29 @@ struct GlassComposer: View {
                     .focused(focused)
                     .accessibilityIdentifier("messageInput")
                     .frame(minHeight: style.control, alignment: .center)
+                if model.activeGeneration == nil {
+                    Button {
+                        if dictation.isRecording { dictation.stop() }
+                        else {
+                            let prefix = model.draft
+                            let session = model.draftSessionID
+                            var lastDictation = prefix
+                            dictation.start { transcript in
+                                guard model.draftSessionID == session else { return }
+                                guard model.draft == lastDictation else { dictation.cancel(); return }
+                                lastDictation = prefix + (prefix.isEmpty ? "" : " ") + transcript
+                                model.draft = lastDictation
+                            }
+                        }
+                    } label: {
+                        Image(systemName: dictation.isRecording ? "stop.circle.fill" : "mic")
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundStyle(dictation.isRecording ? Color.red : style.text)
+                            .frame(width: style.control, height: style.control)
+                    }
+                    .disabled(model.activeGeneration != nil || loadingPhotos)
+                    .accessibilityLabel(dictation.isRecording ? "Stop dictation" : "Start dictation")
+                }
                 sendControl
             }
             .padding(.horizontal, style.metric(4))
@@ -98,7 +132,7 @@ struct GlassComposer: View {
     }
 
     private var attachmentPicker: some View {
-        Button(action: openAttachments) {
+        Button(action: { dictation.cancel(); openAttachments() }) {
             ZStack {
                 GlassCardSurface(radius: style.metric(16))
                     .frame(width: style.metric(32), height: style.metric(32))
@@ -134,6 +168,7 @@ struct GlassComposer: View {
             if generating { model.stop() }
             else {
                 guard model.canSend, !loadingPhotos else { return }
+                dictation.cancel()
                 focused.wrappedValue = false
                 if model.preferences.haptics { UIImpactFeedbackGenerator(style: .soft).impactOccurred() }
                 model.send()
@@ -159,7 +194,7 @@ struct GlassComposer: View {
         for image in images { model.addImage(image) }
     }
 
-    private func importImageFile(_ result: Result<[URL], Error>) {
+    private func importFile(_ result: Result<[URL], Error>) {
         guard let target = attachmentDraft else { return }
         loadingPhotos = true
         Task {
@@ -168,7 +203,15 @@ struct GlassComposer: View {
                 guard let url = try result.get().first else { return }
                 let data = try await Task.detached(priority: .userInitiated) { try ImagePreparation.readSelectedFile(url) }.value
                 guard model.draftSessionID == target else { return }
-                model.addImage(try ImagePreparation.prepare(data, name: url.lastPathComponent))
+                if url.pathExtension.lowercased() != "pdf", UIImage(data: data) != nil {
+                    model.addImage(try ImagePreparation.prepare(data, name: url.lastPathComponent))
+                } else {
+                    let text = try await Task.detached(priority: .userInitiated) {
+                        try MessageFilePreparation.text(data, filename: url.lastPathComponent)
+                    }.value
+                    guard model.draftSessionID == target else { return }
+                    model.draft += (model.draft.isEmpty ? "" : "\n\n") + "[File: \(url.lastPathComponent)]\n\(text)"
+                }
             } catch { if model.draftSessionID == target { model.report(error) } }
         }
     }

@@ -83,11 +83,11 @@ struct GlassBackground: View {
                     startPoint: .topLeading, endPoint: .bottomTrailing
                 )
                 RadialGradient(
-                    colors: [.white.opacity(style.dark ? 0.19 : 0.85), .clear],
+                    colors: [.white.opacity(style.dark ? 0.09 : 0.65), .clear],
                     center: UnitPoint(x: 0.89, y: 0.18), startRadius: 12, endRadius: proxy.size.width * 0.8
                 )
                 RadialGradient(
-                    colors: [.white.opacity(style.dark ? 0.09 : 0.75), .clear],
+                    colors: [.white.opacity(style.dark ? 0.04 : 0.50), .clear],
                     center: UnitPoint(x: 0.07, y: 0.84), startRadius: 4, endRadius: proxy.size.width * 0.75
                 )
             }
@@ -137,13 +137,10 @@ struct GlassReflection: View {
             ))
             .overlay {
                 shape.strokeBorder(LinearGradient(
-                    colors: [.white.opacity(0.35 * strength), .white.opacity(0.08 * strength),
+                    colors: [.white.opacity(0.24 * strength), .white.opacity(0.08 * strength),
                              (style.dark ? Color.white : .black).opacity(0.17 * strength)],
                     startPoint: .topLeading, endPoint: .bottomTrailing
                 ), lineWidth: 1)
-            }
-            .overlay {
-                shape.inset(by: 1).strokeBorder(.white.opacity(0.055 * strength), lineWidth: 1)
             }
             .allowsHitTesting(false)
             .accessibilityHidden(true)

@@ -21,6 +21,13 @@ final class WorkspaceRepository {
     private let attachmentsDirectory: URL
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
+    private var draftsDirectory: URL { directory.appendingPathComponent("Drafts", isDirectory: true) }
+
+    private struct SavedDraft: Codable {
+        var text: String
+        var images: [SavedImage]
+        struct SavedImage: Codable { var attachment: Attachment; var data: Data }
+    }
 
     convenience init(directory: URL, inMemory: Bool = false) throws {
         try self.init(directory: directory, coordinator: Self.makeCoordinator(directory: directory, inMemory: inMemory))
@@ -124,12 +131,33 @@ final class WorkspaceRepository {
             if let record = try find("Conversation", id as NSUUID) { context.delete(record) }
         }
         try? removeOrphans()
+        try? FileManager.default.removeItem(at: draftsDirectory.appendingPathComponent(id.uuidString))
     }
 
     func clearHistory() throws {
         try transaction { try all("Conversation").forEach(context.delete) }
         try? removeOrphans()
+        try? FileManager.default.removeItem(at: draftsDirectory)
     }
+
+    func saveDraft(_ text: String, images: [StagedImage], for id: UUID?) throws {
+        try FileManager.default.createDirectory(at: draftsDirectory, withIntermediateDirectories: true)
+        let value = SavedDraft(text: text, images: images.map { .init(attachment: $0.attachment, data: $0.data) })
+        let data = try encoder.encode(value)
+        try data.write(to: draftsDirectory.appendingPathComponent(id?.uuidString ?? "new-chat"), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        var url = draftsDirectory
+        var resources = URLResourceValues(); resources.isExcludedFromBackup = true
+        try? url.setResourceValues(resources)
+    }
+
+    func draft(for id: UUID?) throws -> (String, [StagedImage]) {
+        let url = draftsDirectory.appendingPathComponent(id?.uuidString ?? "new-chat")
+        guard FileManager.default.fileExists(atPath: url.path) else { return ("", []) }
+        let saved = try decoder.decode(SavedDraft.self, from: Data(contentsOf: url))
+        return (saved.text, saved.images.map { StagedImage(attachment: $0.attachment, data: $0.data) })
+    }
+
+    func removeDraft(for id: UUID?) { try? FileManager.default.removeItem(at: draftsDirectory.appendingPathComponent(id?.uuidString ?? "new-chat")) }
 
     func saveTurn(_ conversation: Conversation, user: Message, assistant: Message?, images: [StagedImage]) throws {
         var written: [URL] = []

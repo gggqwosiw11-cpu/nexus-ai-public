@@ -25,9 +25,9 @@ final class WorkspaceModel: ObservableObject {
     @Published private(set) var showManageUsageOnError = false
     @Published private(set) var draftProject: UUID?
     private(set) var draftSessionID = UUID()
-    @Published private(set) var images: [StagedImage] = []
+    @Published private(set) var images: [StagedImage] = [] { didSet { persistDraft() } }
     @Published private(set) var activeGeneration: UUID?
-    @Published var draft = ""
+    @Published var draft = "" { didSet { scheduleDraftSave() } }
     @Published private var draftSettings: GenerationSettings?
     @Published var errorMessage: String?
     @Published private(set) var planErrorDiagnostics: String?
@@ -42,7 +42,9 @@ final class WorkspaceModel: ObservableObject {
     private let customTransport: ProviderTransport
     private let planDiagnostics: PlanDiagnostics?
     private var signingIn: Task<Void, Never>?
-    private var draftCache: [UUID: (String, [StagedImage])] = [:]
+    private var pendingDraftSave: Task<Void, Never>?
+    private var draftPersistenceReady = false
+    private var restoringDraft = false
     private var generation: Task<Void, Never>?
     private var flushPartial: (() -> Void)?
 
@@ -84,7 +86,11 @@ final class WorkspaceModel: ObservableObject {
             draftHybridRoute = previous.hybridRoute
         } else {
             draftModel = modelID(for: draftProvider, preferred: draftModel)
+            draftProject = projects.first { $0.id == preferences.lastDraftProject }?.id
         }
+        do { (draft, images) = try repository.draft(for: activeConversation?.id ?? draftProject) }
+        catch { report(error) }
+        draftPersistenceReady = true
     }
 
     var model: AIModel? {
@@ -142,13 +148,34 @@ final class WorkspaceModel: ObservableObject {
         catch { report(error); return [] }
     }
 
+    @Published var agentEnabled = false
+    @Published private(set) var agentStep: String?
+
+    func saveArtifact(_ item: Artifact, source: String) throws {
+        guard source.utf8.count <= 2_000_000 else { throw WorkspaceError.fileTooLarge }
+        guard var message = try repository.messages(in: item.conversationID).first(where: { $0.id == item.messageID }),
+              message.status == .complete else { throw WorkspaceError.missingRecord }
+        var edits = message.artifactEdits ?? [:]
+        edits[String(item.index)] = source
+        message.artifactEdits = edits
+        try repository.saveMessage(message, in: item.conversationID)
+        if let index = messages.firstIndex(where: { $0.id == message.id }) { messages[index] = message }
+    }
+
     func newConversation(project: UUID? = nil) {
-        rememberDraft()
+        guard persistDraft() else { return }
+        restoreNewDraft(project)
+    }
+
+    private func restoreNewDraft(_ project: UUID? = nil) {
+        pendingDraftSave?.cancel()
+        restoringDraft = true
+        defer { restoringDraft = false }
         draftSessionID = UUID()
         activeConversation = nil
         messages = []
-        draft = ""
-        images = []
+        do { (draft, images) = try repository.draft(for: project) }
+        catch { draft = ""; images = []; report(error) }
         draftSettings = nil
         draftProject = project
         draftProvider = preferences.provider
@@ -162,7 +189,9 @@ final class WorkspaceModel: ObservableObject {
         guard activeConversation?.id != conversation.id else { return }
         do {
             let loaded = try repository.messages(in: conversation.id)
-            rememberDraft()
+            let saved = try repository.draft(for: conversation.id)
+            guard persistDraft() else { return }
+            restoringDraft = true
             draftSessionID = UUID()
             activeConversation = conversation
             messages = loaded
@@ -171,8 +200,8 @@ final class WorkspaceModel: ObservableObject {
             draftModel = conversation.model
             draftOpenAIBilling = conversation.effectiveOpenAIBilling
             draftHybridRoute = conversation.hybridRoute
-            draft = draftCache[conversation.id]?.0 ?? ""
-            images = draftCache[conversation.id]?.1 ?? []
+            (draft, images) = saved
+            restoringDraft = false
             rememberConversation(conversation.id)
         } catch { report(error) }
     }
@@ -199,6 +228,7 @@ final class WorkspaceModel: ObservableObject {
         draftModel = id
         draftOpenAIBilling = billing
         draftHybridRoute = route
+        if officialDestination != nil { agentEnabled = false }
     }
 
     func updatePreferences(_ updated: Preferences) {
@@ -212,6 +242,14 @@ final class WorkspaceModel: ObservableObject {
                 draftModel = modelID(for: updated.provider, preferred: updated.model)
             }
         } catch { report(error) }
+    }
+
+    func toggleFavorite(_ key: String) {
+        var updated = preferences
+        var favorites = preferences.favoriteModels ?? []
+        if !favorites.insert(key).inserted { favorites.remove(key) }
+        updated.favoriteModels = favorites
+        saveChatPreferences(updated)
     }
 
     func setInterfaceScale(_ percent: Int) {
@@ -269,8 +307,7 @@ final class WorkspaceModel: ObservableObject {
         guard activeGeneration != conversation.id else { return }
         do {
             try repository.deleteConversation(conversation.id)
-            if activeConversation?.id == conversation.id { newConversation() }
-            draftCache[conversation.id] = nil
+            if activeConversation?.id == conversation.id { restoreNewDraft() }
             try refresh()
         } catch { report(error) }
     }
@@ -283,7 +320,10 @@ final class WorkspaceModel: ObservableObject {
     func delete(_ project: Project) {
         do {
             try repository.deleteProject(project.id)
-            if draftProject == project.id { draftProject = nil }
+            repository.removeDraft(for: project.id)
+            if draftProject == project.id {
+                if activeConversation == nil { restoreNewDraft() } else { draftProject = nil }
+            }
             try refresh()
         } catch { report(error) }
     }
@@ -292,8 +332,7 @@ final class WorkspaceModel: ObservableObject {
         guard generation == nil else { return }
         do {
             try repository.clearHistory()
-            newConversation()
-            draftCache.removeAll()
+            restoreNewDraft()
             try refresh()
         } catch { report(error) }
     }
@@ -459,7 +498,7 @@ final class WorkspaceModel: ObservableObject {
     }
 
     func stop() { generation?.cancel() }
-    func checkpoint() { flushPartial?() }
+    func checkpoint() { flushPartial?(); if pendingDraftSave != nil { persistDraft() } }
 
     var retryablePhotoReply: UUID? {
         guard canRequestGeneration, messages.count >= 2, let reply = messages.last, reply.role == .assistant,
@@ -536,11 +575,9 @@ final class WorkspaceModel: ObservableObject {
             )
             let request = try buildRequest(model: model, conversation: conversation, input: input, history: messages, staged: images)
             try repository.saveTurn(conversation, user: user, assistant: assistant, images: images)
+            clearSentDraft()
             activeConversation = conversation
             messages.append(contentsOf: [user, assistant])
-            draftCache[conversation.id] = nil
-            draft = ""
-            images = []
             beginGeneration(adapter, key: key, plan: plan, request: request, conversation: conversation, assistant: assistant)
             rememberConversation(conversation.id)
             try refresh()
@@ -554,11 +591,13 @@ final class WorkspaceModel: ObservableObject {
         activeGeneration = conversation.id
         generationUsesChatGPT = plan
         response.reset()
-        generation = Task { await run(adapter, key: key, plan: plan, request: request, conversation: conversation, assistant: assistant) }
+        let agent = agentEnabled
+        agentEnabled = false
+        generation = Task { await run(adapter, agent: agent, key: key, plan: plan, request: request, conversation: conversation, assistant: assistant) }
     }
 
     private func run(
-        _ adapter: any AIProvider, key: String?, plan: Bool, request: ChatRequest,
+        _ adapter: any AIProvider, agent: Bool, key: String?, plan: Bool, request: ChatRequest,
         conversation: Conversation, assistant: Message
     ) async {
         var result = assistant
@@ -572,6 +611,7 @@ final class WorkspaceModel: ObservableObject {
             catch { storageError = error; self.generation?.cancel() }
         }
         defer {
+            agentStep = nil
             flushPartial = nil
             generation = nil
             activeGeneration = nil
@@ -608,10 +648,18 @@ final class WorkspaceModel: ObservableObject {
                 credential = key
             }
             try Task.checkCancellation()
-            if plan || (conversation.settings.streaming && request.model.streaming) {
-                try await adapter.streamMessage(request, key: credential, emit: emit)
+            let stream = plan || (conversation.settings.streaming && request.model.streaming)
+            var finalRequest = request
+            if agent {
+                agentStep = "1/2 · Preparing task"
+                finalRequest = try await AgentRuntime.prepare(request, provider: adapter, key: credential, stream: stream)
+                agentStep = "2/2 · Creating result"
+                result.metadata["agent"] = "2"
+            }
+            if stream {
+                try await adapter.streamMessage(finalRequest, key: credential, emit: emit)
             } else {
-                try await adapter.sendMessage(request, key: credential, emit: emit)
+                try await adapter.sendMessage(finalRequest, key: credential, emit: emit)
             }
             if result.status == .generating { throw ProviderError.interrupted }
         } catch is CancellationError {
@@ -684,14 +732,44 @@ final class WorkspaceModel: ObservableObject {
         return catalog.first { $0.id == preferred }?.id ?? catalog.first?.id ?? ""
     }
 
-    private func rememberDraft() {
-        if let id = activeConversation?.id { draftCache[id] = (draft, images) }
+    private func clearSentDraft() {
+        pendingDraftSave?.cancel()
+        pendingDraftSave = nil
+        repository.removeDraft(for: activeConversation?.id ?? draftProject)
+        restoringDraft = true
+        draft = ""
+        images = []
+        restoringDraft = false
+    }
+
+    private func scheduleDraftSave() {
+        guard draftPersistenceReady, !restoringDraft else { return }
+        pendingDraftSave?.cancel()
+        pendingDraftSave = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+            self?.persistDraft()
+        }
+    }
+
+    @discardableResult
+    private func persistDraft() -> Bool {
+        guard draftPersistenceReady, !restoringDraft else { return true }
+        do {
+            pendingDraftSave?.cancel()
+            pendingDraftSave = nil
+            let id = activeConversation?.id ?? draftProject
+            if draft.isEmpty && images.isEmpty { repository.removeDraft(for: id) }
+            else { try repository.saveDraft(draft, images: images, for: id) }
+            return true
+        } catch { report(error); return false }
     }
 
     private func rememberConversation(_ id: UUID?) {
-        guard preferences.lastConversationID != id else { return }
+        let project = id == nil ? draftProject : nil
+        guard preferences.lastConversationID != id || preferences.lastDraftProject != project else { return }
         var updated = preferences
         updated.lastConversationID = id
+        updated.lastDraftProject = project
         do {
             try repository.save(updated)
             preferences = updated
@@ -780,11 +858,9 @@ extension WorkspaceModel {
             let prompt = Message(role: .user, text: input, attachments: images.map(\.attachment), provider: destination.provider,
                                  hybridRoute: .official(destination))
             try repository.saveTurn(conversation, user: prompt, assistant: nil, images: images)
+            clearSentDraft()
             activeConversation = conversation
             messages.append(prompt)
-            draftCache[conversation.id] = nil
-            draft = ""
-            images = []
             displayedHandoff = HandoffPresentation(conversationID: conversation.id, session: session)
             rememberConversation(conversation.id)
             try refresh()

@@ -79,6 +79,7 @@ struct Message: Codable, Identifiable, Equatable {
     var generationError: String? = nil
     var provider: ProviderID? = nil
     var model: String? = nil
+    var artifactEdits: [String: String]? = nil
     var metadata: [String: String] = [:]
     var openAIBilling: OpenAIBilling? = nil
     var hybridRoute: HybridRoute? = nil
@@ -146,6 +147,8 @@ struct Preferences: Codable, Equatable {
     var model = ""
     var chat = GenerationSettings()
     var lastConversationID: UUID?
+    var lastDraftProject: UUID?
+    var favoriteModels: Set<String>?
     var openAIBilling: OpenAIBilling? = nil
     var interfaceScale: Int? = nil
     var customSystemPrompts: [SystemPromptPreset]? = nil

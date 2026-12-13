@@ -4,6 +4,24 @@ import UIKit
 
 final class WorkspaceTests: XCTestCase {
     @MainActor
+    func testDraftAndStagedImageSurviveRepositoryReopen() throws {
+        let path = freshDirectory()
+        defer { try? FileManager.default.removeItem(at: path) }
+        let image = StagedImage(attachment: Attachment(name: "fixture.png", bytes: 3), data: Data([1, 2, 3]))
+        let id = UUID()
+        try WorkspaceRepository(directory: path).saveDraft("unfinished", images: [image], for: id)
+        let restored = try WorkspaceRepository(directory: path).draft(for: id)
+        XCTAssertEqual(restored.0, "unfinished")
+        XCTAssertEqual(restored.1.first?.attachment, image.attachment)
+        XCTAssertEqual(restored.1.first?.data, image.data)
+    }
+
+    func testMessageFilePreparationReadsUTF8AndRejectsBinary() throws {
+        XCTAssertEqual(try MessageFilePreparation.text(Data("let answer = 42".utf8), filename: "answer.swift"), "let answer = 42")
+        XCTAssertThrowsError(try MessageFilePreparation.text(Data([0xFF, 0xFE]), filename: "unknown.txt"))
+    }
+
+    @MainActor
     func testAutoSendPhotoRetriesSavedTurnAndKeepsConversationPresets() async throws {
         let path = freshDirectory()
         defer { try? FileManager.default.removeItem(at: path) }
@@ -249,6 +267,68 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(messages.last?.status, .stopped)
     }
 
+    func testArtifactsExtractCompletedFencesAndValidateCharts() throws {
+        let chat = Conversation(title: "Example", provider: .openAI, model: "fixture")
+        let tags = ["html", "swift", "mermaid", "chart", "document", "markdown", "svg"]
+        let text = tags.map { "~~~\($0)\nsource\n~~~" }.joined(separator: "\n")
+        var message = Message(role: .assistant, text: text)
+        XCTAssertEqual(Artifact.extract(message, in: chat).map(\.kind),
+                       [.html, .code, .mermaid, .chart, .document, .markdown, .svg])
+        message.status = .generating
+        XCTAssertTrue(Artifact.extract(message, in: chat).isEmpty)
+        XCTAssertEqual(ArtifactPoint.parse(#"[{"label":"Jan","value":42}]"#)?.first?.value, 42)
+        XCTAssertNil(ArtifactPoint.parse("[]"))
+        XCTAssertNil(ArtifactPoint.parse("invalid"))
+    }
+
+    @MainActor
+    func testAgentRunAndEditedArtifactSurviveReopen() async throws {
+        let path = freshDirectory()
+        defer { try? FileManager.default.removeItem(at: path) }
+        let repository = try WorkspaceRepository(directory: path)
+        let provider = AgentFixture()
+        let model = try WorkspaceModel(repository: repository, credentials: FixtureCredentials(), providers: [provider])
+        await model.connect(.openAI)
+        model.draft = "Make a document"
+        model.agentEnabled = true
+        model.send()
+        for _ in 0..<100 where model.activeGeneration != nil { await Task.yield() }
+        XCTAssertEqual(provider.requests.count, 2)
+        XCTAssertEqual(provider.requests.last?.turns.map(\.role), [.user, .assistant, .user])
+        XCTAssertFalse(model.agentEnabled)
+        XCTAssertNil(model.agentStep)
+        let chat = try XCTUnwrap(model.activeConversation)
+        let reply = try XCTUnwrap(model.messages.last)
+        let item = try XCTUnwrap(Artifact.extract(reply, in: chat).first)
+        try model.saveArtifact(item, source: "Edited")
+        let reopened = try WorkspaceRepository(directory: path)
+        let saved = try XCTUnwrap(reopened.messages(in: chat.id).last)
+        XCTAssertEqual(saved.text, reply.text)
+        XCTAssertEqual(Artifact.extract(saved, in: chat).first?.source, "Edited")
+    }
+
+    @MainActor
+    func testSendingInChatDoesNotClearUnrelatedDraft() async throws {
+        let path = freshDirectory()
+        defer { try? FileManager.default.removeItem(at: path) }
+        let repo = try WorkspaceRepository(directory: path)
+        let model = try WorkspaceModel(repository: repo, credentials: FixtureCredentials(), providers: [AgentFixture()])
+        await model.connect(.openAI)
+        let chat = Conversation(title: "Existing", provider: .openAI, model: "fixture")
+        try repo.save(chat)
+        model.draft = "Keep this"
+        model.open(chat)
+        model.draft = "Send this"
+        model.send()
+        for _ in 0..<100 where model.activeGeneration != nil { await Task.yield() }
+        model.newConversation()
+        XCTAssertEqual(model.draft, "Keep this")
+        model.open(chat)
+        XCTAssertEqual(model.draft, "")
+        model.clearHistory()
+        XCTAssertEqual(try repo.draft(for: nil).0, "")
+    }
+
     private func freshDirectory() -> URL {
         FileManager.default.temporaryDirectory.appendingPathComponent("NexusTest-" + UUID().uuidString)
     }
@@ -302,6 +382,26 @@ private struct PausingProvider: AIProvider {
     func streamMessage(_ request: ChatRequest, key: String, emit: (GenerationEvent) -> Void) async throws {
         emit(.text("Partial reply"))
         try await Task.sleep(nanoseconds: 10_000_000_000)
+        emit(.completed)
+    }
+}
+
+@MainActor
+private final class AgentFixture: AIProvider {
+    let id = ProviderID.openAI
+    var requests: [ChatRequest] = []
+
+    func availableModels(_ key: String) async throws -> [AIModel] {
+        [.init(provider: id, id: "fixture", name: "Test", summary: "", vision: false)]
+    }
+
+    func streamMessage(_ request: ChatRequest, key: String, emit: (GenerationEvent) -> Void) async throws {
+        try await sendMessage(request, key: key, emit: emit)
+    }
+
+    func sendMessage(_ request: ChatRequest, key: String, emit: (GenerationEvent) -> Void) async throws {
+        requests.append(request)
+        emit(.text(requests.count == 1 ? "Brief" : "~~~markdown\nOriginal\n~~~"))
         emit(.completed)
     }
 }
