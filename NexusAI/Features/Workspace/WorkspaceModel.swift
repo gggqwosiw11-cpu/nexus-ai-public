@@ -543,7 +543,7 @@ final class WorkspaceModel: ObservableObject {
     }
 
     func send(retryingPhotoReply retryID: UUID? = nil) {
-        guard generation == nil else { return }
+        guard generation == nil, documents.isEmpty || canAttachVPSDocuments else { return }
         if let retryID, retryID != retryablePhotoReply { return }
         if let officialDestination { startHandoff(officialDestination); return }
         if usesVPS { sendToVPS(); return }
