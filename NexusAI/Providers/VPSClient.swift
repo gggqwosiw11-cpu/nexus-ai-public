@@ -8,6 +8,14 @@ struct VPSConnection: Codable {
     let token: String
 
     static let account = "personal-vps-v1"
+    static let maxImportBytes = 4096
+
+    static func decodeImport(_ data: Data) throws -> Self {
+        guard data.count <= maxImportBytes else { throw VPSFailure.setup }
+        let entry = try JSONDecoder().decode(Self.self, from: data)
+        guard entry.baseURL != nil else { throw VPSFailure.setup }
+        return entry
+    }
 
     var baseURL: URL? {
         guard let url = URL(string: endpoint), url.scheme == "https", url.host?.isEmpty == false,

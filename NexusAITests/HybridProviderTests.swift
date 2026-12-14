@@ -4,6 +4,24 @@ import Security
 
 final class HybridProviderTests: XCTestCase {
     @MainActor
+    func testVPSConnectionImportValidatesContentAndSize() throws {
+        let config = VPSConnection(endpoint: "https://192.0.2.10:8443",
+                                   fingerprint: String(repeating: "a", count: 64),
+                                   token: String(repeating: "b", count: 64))
+        let encoded = try JSONEncoder().encode(config)
+        let fromFile = try VPSConnection.decodeImport(encoded)
+        let fromPastedText = try VPSConnection.decodeImport(Data(String(decoding: encoded, as: UTF8.self).utf8))
+        XCTAssertEqual(fromFile.endpoint, config.endpoint)
+        XCTAssertEqual(fromPastedText.fingerprint, config.fingerprint)
+        XCTAssertThrowsError(try VPSConnection.decodeImport(Data("not JSON".utf8)))
+        var oversized = encoded
+        oversized.append(Data(repeating: 32, count: VPSConnection.maxImportBytes))
+        XCTAssertThrowsError(try VPSConnection.decodeImport(oversized))
+        var insecure = config
+        insecure.endpoint = "http://192.0.2.10:8443"
+        XCTAssertThrowsError(try VPSConnection.decodeImport(JSONEncoder().encode(insecure)))
+    }
+
     func testVPSUsesHTTPSAndResumesWithoutResending() async throws {
         var config = VPSConnection(endpoint: "http://example.org", fingerprint: String(repeating: "a", count: 64),
                                    token: String(repeating: "fixture-", count: 5))

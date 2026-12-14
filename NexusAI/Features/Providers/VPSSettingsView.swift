@@ -19,6 +19,16 @@ struct VPSSettingsView: View {
                         Text(model.vpsConfigured ? "VPS configured" : "Import the private connection file from your server.")
                             .workspaceFont(.subheadline)
                         GlassActionRow(title: "Import connection file", symbol: "folder") { importing = true }
+                        HStack(spacing: 8) {
+                            Text("Or copy the configuration as text:")
+                                .workspaceFont(.caption)
+                            PasteButton(payloadType: String.self) { values in
+                                guard let text = values.first else { return }
+                                do { try importConnection(Data(text.utf8)) }
+                                catch { showImportError() }
+                            }
+                            .accessibilityLabel("Paste VPS connection")
+                        }
                     }
                     if let connection = config {
                         GlassSection(title: "HTTPS address") {
@@ -54,22 +64,26 @@ struct VPSSettingsView: View {
         .confirmationDialog("Remove this connection from your iPhone?", isPresented: $removing) {
             Button("Disconnect", role: .destructive) { save(nil) }
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.item]) { result in
             do {
                 let url = try result.get()
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                 let reader = try FileHandle(forReadingFrom: url)
                 defer { try? reader.close() }
-                let data = try reader.read(upToCount: 4097) ?? Data()
-                guard data.count <= 4096 else { throw VPSFailure.setup }
-                let entry = try JSONDecoder().decode(VPSConnection.self, from: data)
-                guard entry.baseURL != nil else { throw VPSFailure.setup }
-                config = entry
-                error = nil
-                saved = false
-            } catch { self.error = "Choose a valid Nexus VPS connection file." }
+                try importConnection(reader.read(upToCount: VPSConnection.maxImportBytes + 1) ?? Data())
+            } catch { showImportError() }
         }
+    }
+
+    private func importConnection(_ data: Data) throws {
+        config = try VPSConnection.decodeImport(data)
+        error = nil
+        saved = false
+    }
+
+    private func showImportError() {
+        error = "Choose or paste a valid Nexus VPS connection JSON."
     }
 
     private func save(_ entry: VPSConnection?) {
