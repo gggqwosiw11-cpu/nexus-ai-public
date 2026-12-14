@@ -218,7 +218,7 @@ struct ModelSelector: View {
                 GlassButton(title: "Provider settings", symbol: "gearshape") { showProviderSettings = true }
             }
             ForEach(available) { provider in
-                let choices = provider.models.filter { matches($0.id) || matches(provider.name) || matches(providerTitle(provider)) }
+                let choices = provider.models.filter { matches($0.id) || matches(provider.name) }
                 if !choices.isEmpty {
                     Text(provider.name).workspaceFont(.subheadline, weight: .semibold).padding(.top, 6)
                     ForEach(choices.sorted { lhs, rhs in
