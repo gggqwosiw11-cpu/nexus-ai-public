@@ -51,6 +51,32 @@ final class HybridProviderTests: XCTestCase {
         XCTAssertEqual(transport.requests.count, 4)
     }
 
+    func testVPSDocumentsUseSeparateBase64FieldAndEnforceLimits() async throws {
+        let config = VPSConnection(endpoint: "https://192.0.2.10:8443",
+                                   fingerprint: String(repeating: "a", count: 64),
+                                   token: String(repeating: "fixture-", count: 5))
+        let transport = HybridTransport()
+        transport.reply = ["status": "done", "text": "Result"]
+        let client = VPSClient(config, transport: transport)
+        let bytes = Data("a,b".utf8)
+        let doc = try VPSDocument(name: "report.CSV", data: bytes)
+        XCTAssertThrowsError(try VPSDocument(name: "../report.csv", data: bytes))
+        XCTAssertThrowsError(try VPSDocument(name: "report.zip", data: bytes))
+        XCTAssertThrowsError(try VPSDocument(name: "report.pdf", data: Data()))
+        XCTAssertThrowsError(try VPSDocument(name: "report.pdf", data: Data(count: VPSDocument.maximumBytes + 1)))
+        XCTAssertTrue(VPSDocument.fits(Array(repeating: doc, count: 8), images: []))
+        XCTAssertFalse(VPSDocument.fits(Array(repeating: doc, count: 8), images: [Data([1])]))
+        let large = try VPSDocument(name: "report.pdf", data: Data(count: VPSDocument.maximumBytes))
+        XCTAssertFalse(VPSDocument.fits([large, large], images: [Data([1])]))
+        let chat = Conversation(title: "Private", provider: .openAI, model: "auto", hybridRoute: .vps)
+        let turn = ChatRequest.Turn(role: .user, text: "", images: [Data([1])])
+        _ = try await client.run(id: UUID(), conversation: chat, turn: turn, documents: [doc]) { _ in }
+        let request = try XCTUnwrap(transport.requests.last)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? JSONObject)
+        XCTAssertEqual(body["files"] as? [[String: String]], [["name": "report.CSV", "data": bytes.base64EncodedString()]])
+        XCTAssertEqual(body["images"] as? [String], ["AQ=="])
+    }
+
     func testCustomKeychainRoundTripUsesDeviceOnlyProtection() throws {
         let store = KeychainCredentials()
         let id = UUID()
@@ -113,7 +139,7 @@ final class HybridProviderTests: XCTestCase {
 
     @MainActor
     func testOfficialAppOpeningAndClaudeCodeEncoding() async throws {
-        let text = "C++ & Swift? #café 😺"
+        let text = "C++ & Swift? #caf� ??"
         let url = try XCTUnwrap(ExternalDestination.claudeCode.appURL(prompt: text))
         XCTAssertEqual(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first?.value, text)
         XCTAssertTrue(url.absoluteString.contains("C%2B%2B"))

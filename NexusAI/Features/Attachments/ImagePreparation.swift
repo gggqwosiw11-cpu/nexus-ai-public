@@ -7,7 +7,7 @@ enum ImagePreparation {
     static let maximumCount = 4
     static let maximumRequestImages = 12 * 1024 * 1024
 
-    static func readSelectedFile(_ url: URL) throws -> Data {
+    static func readSelectedFile(_ url: URL, maxBytes: Int = maximumInput) throws -> Data {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         var coordinationError: NSError?
@@ -16,11 +16,11 @@ enum ImagePreparation {
             result = Result {
                 let info = try file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
                 guard info.isRegularFile == true else { throw WorkspaceError.invalidImage }
-                if let length = info.fileSize, length > maximumInput { throw WorkspaceError.fileTooLarge }
+                if let length = info.fileSize, length > maxBytes { throw WorkspaceError.fileTooLarge }
                 let reader = try FileHandle(forReadingFrom: file)
                 defer { try? reader.close() }
-                let bytes = try reader.read(upToCount: maximumInput + 1) ?? Data()
-                guard bytes.count <= maximumInput else { throw WorkspaceError.fileTooLarge }
+                let bytes = try reader.read(upToCount: maxBytes + 1) ?? Data()
+                guard bytes.count <= maxBytes else { throw WorkspaceError.fileTooLarge }
                 return bytes
             }
         }

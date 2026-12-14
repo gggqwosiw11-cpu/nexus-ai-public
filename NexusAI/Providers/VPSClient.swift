@@ -72,6 +72,29 @@ private final class VPSPin: NSObject, URLSessionDelegate, URLSessionTaskDelegate
     }
 }
 
+struct VPSDocument: Identifiable {
+    static let maximumBytes = 8 * 1024 * 1024
+    static let extensions: Set<String> = ["pdf", "txt", "md", "csv", "docx"]
+    let id = UUID()
+    let name: String
+    let data: Data
+
+    init(name: String, data: Data) throws {
+        guard name.utf8.count <= 200, !name.contains("/"), !name.contains("\\"),
+              name.rangeOfCharacter(from: .controlCharacters) == nil,
+              Self.extensions.contains((name as NSString).pathExtension.lowercased()),
+              !data.isEmpty else { throw VPSFailure.invalid }
+        guard data.count <= Self.maximumBytes else { throw WorkspaceError.fileTooLarge }
+        self.name = name
+        self.data = data
+    }
+
+    static func fits(_ documents: [Self], images: [Data]) -> Bool {
+        documents.count + images.count <= 8 &&
+          documents.reduce(images.reduce(0) { $0 + $1.count }) { $0 + $1.data.count } <= 16 * 1024 * 1024
+    }
+}
+
 struct VPSClient {
     let config: VPSConnection
     let transport: any ProviderTransport
@@ -105,13 +128,17 @@ struct VPSClient {
     }
 
     func run(id: UUID, conversation: Conversation, turn: ChatRequest.Turn?,
-             update: @MainActor (String) -> Void) async throws -> String {
+             documents: [VPSDocument] = [], update: @MainActor (String) -> Void) async throws -> String {
         let path = "jobs/" + id.uuidString
         var state: JSONObject
         if let turn {
-            let body: JSONObject = ["service": conversation.provider.rawValue,
+            guard documents.isEmpty || (conversation.provider == .openAI && VPSDocument.fits(documents, images: turn.images)) else { throw VPSFailure.invalid }
+            var body: JSONObject = ["service": conversation.provider.rawValue,
                                     "thread": conversation.id.uuidString, "text": turn.text,
                                     "images": turn.images.map { $0.base64EncodedString() }]
+            if !documents.isEmpty {
+                body["files"] = documents.map { ["name": $0.name, "data": $0.data.base64EncodedString()] }
+            }
             state = try await call(path, method: "PUT", body: body)
         } else {
             state = try await call(path)

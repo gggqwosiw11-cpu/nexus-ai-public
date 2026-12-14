@@ -24,7 +24,17 @@ final class WorkspaceModel: ObservableObject {
     @Published var confirmChatGPTPlan = false
     @Published private(set) var showManageUsageOnError = false
     @Published private(set) var draftProject: UUID?
-    private(set) var draftSessionID = UUID()
+    private(set) var draftSessionID = UUID() { didSet { documents = [] } }
+    @Published private(set) var documents: [VPSDocument] = []
+    var canAttachVPSDocuments: Bool { usesVPS && draftProvider == .openAI }
+
+    func addDocument(_ document: VPSDocument) {
+        guard canAttachVPSDocuments else { return }
+        guard VPSDocument.fits(documents + [document], images: images.map(\.data)) else { report(WorkspaceError.fileTooLarge); return }
+        documents.append(document)
+    }
+
+    func removeDocument(_ id: UUID) { documents.removeAll { $0.id == id } }
     @Published private(set) var images: [StagedImage] = [] { didSet { persistDraft() } }
     @Published private(set) var activeGeneration: UUID?
     @Published var draft = "" { didSet { scheduleDraftSave() } }
@@ -134,10 +144,11 @@ final class WorkspaceModel: ObservableObject {
     var hasChatGPTSession: Bool { chatGPT?.registration?.grant != nil }
     var canSend: Bool {
         let hasText = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if !documents.isEmpty && (!canAttachVPSDocuments || !VPSDocument.fits(documents, images: images.map(\.data))) { return false }
         if officialDestination != nil {
             return generation == nil && activeConversation?.pendingHandoff == nil && hasText
         }
-        return canRequestGeneration && (hasText || !images.isEmpty)
+        return canRequestGeneration && (hasText || !images.isEmpty || !documents.isEmpty)
     }
 
     private var canRequestGeneration: Bool {
@@ -365,6 +376,7 @@ final class WorkspaceModel: ObservableObject {
 
     func addImage(_ image: StagedImage) {
         guard images.count < ImagePreparation.maximumCount else { report(WorkspaceError.fileTooLarge); return }
+        guard documents.isEmpty || VPSDocument.fits(documents, images: (images + [image]).map(\.data)) else { report(WorkspaceError.fileTooLarge); return }
         images.append(image)
     }
 
@@ -673,9 +685,9 @@ final class WorkspaceModel: ObservableObject {
             let stream = plan || (conversation.settings.streaming && request.model.streaming)
             var finalRequest = request
             if agent {
-                agentStep = "1/2 · Preparing task"
+                agentStep = "1/2 � Preparing task"
                 finalRequest = try await AgentRuntime.prepare(request, provider: adapter, key: credential, stream: stream)
-                agentStep = "2/2 · Creating result"
+                agentStep = "2/2 � Creating result"
                 result.metadata["agent"] = "2"
             }
             if stream {
@@ -761,6 +773,7 @@ final class WorkspaceModel: ObservableObject {
         restoringDraft = true
         draft = ""
         images = []
+        documents = []
         restoringDraft = false
     }
 
@@ -871,11 +884,15 @@ extension WorkspaceModel {
         do {
             guard let config = try VPSConnection.load() else { throw VPSFailure.setup }
             let input = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !input.isEmpty || !images.isEmpty else { return }
-            var chat = activeConversation ?? Conversation(title: makeTitle(input), provider: draftProvider,
+            let documents = self.documents
+            guard !input.isEmpty || !images.isEmpty || !documents.isEmpty else { return }
+            guard documents.isEmpty || (canAttachVPSDocuments && VPSDocument.fits(documents, images: images.map(\.data))) else { throw VPSFailure.invalid }
+            let filenames = documents.map { "[File: \($0.name)]" }.joined(separator: "\n")
+            let displayed = [input, filenames].filter { !$0.isEmpty }.joined(separator: "\n")
+            var chat = activeConversation ?? Conversation(title: makeTitle(displayed), provider: draftProvider,
                 model: "auto", projectID: draftProject, settings: conversationSettings, hybridRoute: .vps)
             chat.modified = Date()
-            let user = Message(role: .user, text: input, date: chat.modified, attachments: images.map(\.attachment),
+            let user = Message(role: .user, text: displayed, date: chat.modified, attachments: images.map(\.attachment),
                                provider: draftProvider, model: "auto", hybridRoute: .vps)
             let assistant = Message(role: .assistant, text: "", date: chat.modified.addingTimeInterval(0.001),
                                     status: .generating, provider: draftProvider, model: "auto", hybridRoute: .vps)
@@ -885,7 +902,7 @@ extension WorkspaceModel {
             activeConversation = chat
             messages.append(contentsOf: [user, assistant])
             rememberConversation(chat.id)
-            followVPS(VPSClient(config), chat: chat, assistant: assistant, turn: turn)
+            followVPS(VPSClient(config), chat: chat, assistant: assistant, turn: turn, documents: documents)
             try refresh()
         } catch { report(error) }
     }
@@ -900,7 +917,7 @@ extension WorkspaceModel {
         followVPS(VPSClient(config), chat: chat, assistant: last, turn: nil)
     }
 
-    private func followVPS(_ client: VPSClient, chat: Conversation, assistant: Message, turn: ChatRequest.Turn?) {
+    private func followVPS(_ client: VPSClient, chat: Conversation, assistant: Message, turn: ChatRequest.Turn?, documents: [VPSDocument] = []) {
         activeGeneration = chat.id
         response.reset()
         var result = assistant
@@ -911,7 +928,7 @@ extension WorkspaceModel {
         generation = Task {
             defer { flushPartial = nil; generation = nil; activeGeneration = nil }
             do {
-                let finalText = try await client.run(id: assistant.id, conversation: chat, turn: turn) { text in
+                let finalText = try await client.run(id: assistant.id, conversation: chat, turn: turn, documents: documents) { text in
                     guard text != result.text else { return }
                     result.text = text
                     self.response.update(text)

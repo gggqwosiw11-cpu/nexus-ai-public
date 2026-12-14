@@ -2,7 +2,7 @@ name: iOS
 on:
   workflow_dispatch:
   push:
-    branches: [codex/nexus-personal-vps-build20-fix]
+    branches: [codex/nexus-personal-vps-build20-fix, codex/nexus-vps-documents]
 permissions:
   contents: read
 jobs:

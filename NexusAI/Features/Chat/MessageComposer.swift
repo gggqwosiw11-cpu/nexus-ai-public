@@ -55,7 +55,7 @@ struct GlassComposer: View {
                 attach(images)
             }
         }
-        .fileImporter(isPresented: $showFiles, allowedContentTypes: [.image, .pdf, .text, .sourceCode, .commaSeparatedText, .json, UTType(filenameExtension: "md") ?? .plainText], allowsMultipleSelection: false) { result in
+        .fileImporter(isPresented: $showFiles, allowedContentTypes: model.canAttachVPSDocuments ? [.item] : [.image, .pdf, .text, .sourceCode, .commaSeparatedText, .json, UTType(filenameExtension: "md") ?? .plainText], allowsMultipleSelection: false) { result in
             importFile(result)
         }
         .fullScreenCover(isPresented: $showCamera) {
@@ -80,6 +80,23 @@ struct GlassComposer: View {
             if !model.images.isEmpty {
                 thumbnails
                     .transition(reduceMotion ? .identity : .opacity)
+            }
+            if !model.documents.isEmpty {
+                ForEach(model.documents) { document in
+                    HStack {
+                        Label(document.name, systemImage: "doc").lineLimit(1)
+                        Spacer()
+                        Button { model.removeDocument(document.id) } label: { Image(systemName: "xmark.circle") }
+                            .accessibilityLabel("Remove file")
+                    }
+                    .workspaceFont(.caption)
+                    .padding(.horizontal, style.metric(14))
+                    .padding(.vertical, style.metric(5))
+                }
+                if !model.canAttachVPSDocuments {
+                    Text("Choose ChatGPT � VPS or remove the attached files.")
+                        .workspaceFont(.caption2).padding(.horizontal, style.metric(14))
+                }
             }
             if !model.images.isEmpty && model.officialDestination != nil {
                 Text("Attached images stay in Nexus AI.")
@@ -201,9 +218,16 @@ struct GlassComposer: View {
             defer { loadingPhotos = false }
             do {
                 guard let url = try result.get().first else { return }
-                let data = try await Task.detached(priority: .userInitiated) { try ImagePreparation.readSelectedFile(url) }.value
+                let vps = model.canAttachVPSDocuments
+                let document = VPSDocument.extensions.contains(url.pathExtension.lowercased())
+                if vps && !document && UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) != true { throw VPSFailure.invalid }
+                let limit = vps && document ? VPSDocument.maximumBytes : ImagePreparation.maximumInput
+                let data = try await Task.detached(priority: .userInitiated) { try ImagePreparation.readSelectedFile(url, maxBytes: limit) }.value
                 guard model.draftSessionID == target else { return }
-                if url.pathExtension.lowercased() != "pdf", UIImage(data: data) != nil {
+                if vps && document {
+                    guard model.canAttachVPSDocuments else { return }
+                    model.addDocument(try VPSDocument(name: url.lastPathComponent, data: data))
+                } else if url.pathExtension.lowercased() != "pdf", UIImage(data: data) != nil {
                     model.addImage(try ImagePreparation.prepare(data, name: url.lastPathComponent))
                 } else {
                     let text = try await Task.detached(priority: .userInitiated) {
