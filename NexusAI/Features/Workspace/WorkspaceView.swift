@@ -24,7 +24,7 @@ struct WorkspaceView: View {
     private enum WorkspaceFocus: Hashable { case toolbar, drawer }
 
     private enum WorkspaceSheet: String, Identifiable {
-        case settings, models, generation, artifacts
+        case settings, models, generation
         var id: String { rawValue }
     }
 
@@ -99,6 +99,16 @@ struct WorkspaceView: View {
             .clipped()
             .coordinateSpace(name: "workspaceViewport")
             .simultaneousGesture(drawerGesture(width: drawerWidth))
+            // The viewport clips the sliding chat horizontally and to its safe-area
+            // layout. Keep the drawer material outside that clip.
+            .background(alignment: .leading) {
+                GlassDrawerBackdrop()
+                    .frame(width: drawerWidth)
+                    .ignoresSafeArea(.container, edges: .vertical)
+                    .offset(x: drawerWidth * (drawerProgress - 1))
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
         }
         .animation(reduceMotion ? nil : GlassTokens.panelMotion, value: attachmentPanelDraft != nil)
         .transaction { if reduceMotion { $0.animation = nil } }
@@ -123,7 +133,6 @@ struct WorkspaceView: View {
             switch sheet {
             case .settings: SettingsView(model: model)
             case .models: ModelSelector(model: model)
-            case .artifacts: ArtifactLibrary(model: model)
             case .generation: ConversationSettingsSheet(model: model)
             }
         }
@@ -250,10 +259,6 @@ struct WorkspaceView: View {
                     .accessibilityAddTraits(model.agentEnabled ? .isSelected : [])
                     .accessibilityIdentifier("agentMode")
                 }
-                GlassIconButton(symbol: "square.stack", label: "Artifacts", quiet: true) {
-                    dismissKeyboard()
-                    sheet = .artifacts
-                }.accessibilityIdentifier("artifacts")
             }
             .padding(.leading, style.metric(2))
         }

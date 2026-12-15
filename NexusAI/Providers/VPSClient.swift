@@ -80,7 +80,7 @@ struct VPSDocument: Identifiable {
     let data: Data
 
     init(name: String, data: Data) throws {
-        guard name.utf8.count <= 200, !name.contains("/"), !name.contains("\\"),
+        guard name.count <= 120, name == name.trimmingCharacters(in: .whitespacesAndNewlines), !name.contains("/"), !name.contains("\\"),
               name.rangeOfCharacter(from: .controlCharacters) == nil,
               Self.extensions.contains((name as NSString).pathExtension.lowercased()),
               !data.isEmpty else { throw VPSFailure.invalid }

@@ -98,10 +98,7 @@ final class ComposerLayoutUITests: XCTestCase {
         expectation(for: dismissed, evaluatedWith: keyboard)
         waitForExpectations(timeout: 5)
         XCTAssertEqual(app.staticTexts.matching(identifier: "Fixture native prompt").count, 1)
-        let options = app.buttons.matching(identifier: "assistantMessageOptions").element(boundBy: 1)
-        XCTAssertTrue(options.waitForExistence(timeout: 8))
-        options.tap()
-        XCTAssertTrue(app.buttons["Copy message"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["assistantMessageOptions"].exists)
     }
 
 }

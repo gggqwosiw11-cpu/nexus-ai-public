@@ -17,7 +17,7 @@ struct TranscriptView: View {
                     LazyVStack(alignment: .leading, spacing: style.metric(16)) {
                         ForEach(model.messages) { message in
                             MessageView(
-                                model: model, message: message, url: model.repository.url,
+                                message: message, url: model.repository.url,
                                 availableWidth: max(0, viewport.size.width - style.gutter * 2),
                                 response: model.response,
                                 isGenerating: model.activeGeneration == model.activeConversation?.id && message.status == .generating
@@ -116,8 +116,6 @@ private struct TranscriptEnd: PreferenceKey {
 }
 
 private struct MessageView: View {
-    let model: WorkspaceModel
-    @State private var artifact: Artifact?
     let message: Message
     let url: (Attachment) -> URL
     let availableWidth: CGFloat
@@ -134,7 +132,6 @@ private struct MessageView: View {
             else { messageContent.padding(style.metric(4)).frame(maxWidth: .infinity, alignment: .leading) }
         }
             .accessibilityAction(named: Text("Copy message")) { copyMessage() }
-            .fullScreenCover(item: $artifact) { ArtifactEditor(item: $0, model: model) }
             .sheet(isPresented: $showActions) {
                 GlassContextMenu(title: Text("Message options")) {
                     if !message.text.isEmpty {
@@ -197,31 +194,14 @@ private struct MessageView: View {
 
     private var messageContent: some View {
         VStack(alignment: .leading, spacing: style.metric(9)) {
-            HStack(spacing: style.metric(7)) {
-                Text(message.role == .system ? "System" : "Assistant")
-                    .workspaceFont(.caption, weight: .semibold)
-                    .foregroundStyle(style.secondary)
-                Spacer(minLength: 0)
-                if !isGenerating && (!message.text.isEmpty || message.provider != nil) {
-                    GlassIconButton(symbol: "ellipsis", label: "Message options", quiet: true) { showActions = true }
-                        .accessibilityIdentifier("assistantMessageOptions")
-                }
-            }
+            Text(message.role == .system ? "System" : "Assistant")
+                .workspaceFont(.caption, weight: .semibold)
+                .foregroundStyle(style.secondary)
             if !message.attachments.isEmpty { attachmentsView }
             if isGenerating {
                 LiveMessage(response: response)
             } else if !message.text.isEmpty {
                 if message.role == .assistant {
-                    if let chat = model.activeConversation {
-                        ForEach(Artifact.extract(message, in: chat)) { item in
-                            Button { artifact = item } label: {
-                                Label("Open \(item.label) · \(item.index + 1)", systemImage: item.kind.symbol)
-                                    .workspaceFont(.subheadline, weight: .medium)
-                                    .padding(.horizontal, 12).frame(minHeight: 44)
-                                    .background { GlassCardSurface(selected: false) }
-                            }.buttonStyle(GlassPress())
-                        }
-                    }
                     MarkdownView(text: message.text, config: workspaceMarkdown(style, textScale: markdownScale))
                         .id(style.dark)
                         .safeMessageLinks()

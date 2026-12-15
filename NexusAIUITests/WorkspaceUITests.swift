@@ -340,6 +340,12 @@ final class WorkspaceUITests: XCTestCase {
         let open = app.buttons["openWorkspace"]
         XCTAssertTrue(open.waitForExistence(timeout: 8))
         open.tap()
+        let window = app.windows.firstMatch
+        let settings = app.buttons["workspaceSettings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 4))
+        let initialBottomGap = window.frame.maxY - settings.frame.maxY
+        XCTAssertGreaterThanOrEqual(initialBottomGap, 0)
+        XCTAssertLessThanOrEqual(initialBottomGap, 50)
         let newest = app.staticTexts["Fixture session 24"]
         XCTAssertTrue(newest.waitForExistence(timeout: 4))
         newest.tap()
@@ -459,24 +465,17 @@ final class WorkspaceUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Field notes"].waitForExistence(timeout: 4))
     }
 
-    func testArtifactLibraryAndEditor() {
+    func testInlineAssistantResponseHasNoMenuOrArtifactControls() {
         let app = XCUIApplication()
         app.launchArguments += ["--ui-testing", "--ui-testing-chat", "-AppleLanguages", "(en)"]
         app.launch()
-        XCTAssertTrue(app.buttons["artifacts"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Streaming in Swift"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["assistantMessageOptions"].exists)
+        XCTAssertFalse(app.buttons["artifacts"].exists)
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Open Markdown")).firstMatch.exists)
+        XCTAssertFalse(app.buttons["artifactRow"].exists)
         app.buttons["agentMode"].tap()
-        XCTAssertTrue(app.staticTexts["Agent · Next message uses two model requests"].waitForExistence(timeout: 3))
-        capture("30-agent", in: app)
-        app.buttons["artifacts"].tap()
-        let row = app.buttons["artifactRow"].firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 5))
-        capture("31-library", in: app)
-        row.tap()
-        let edit = app.segmentedControls.buttons["Edit source"]
-        XCTAssertTrue(edit.waitForExistence(timeout: 5))
-        edit.tap()
-        XCTAssertTrue(app.textViews["artifactSource"].waitForExistence(timeout: 5))
-        capture("32-editor", in: app)
+        XCTAssertTrue(app.buttons["agentMode"].isSelected)
     }
 
     func testGlassTranscriptAndModelSelector() {

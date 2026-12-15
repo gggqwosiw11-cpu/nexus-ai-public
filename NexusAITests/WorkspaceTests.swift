@@ -1,8 +1,75 @@
 import XCTest
 import UIKit
+import UniformTypeIdentifiers
 @testable import NexusAI
 
 final class WorkspaceTests: XCTestCase {
+    @MainActor
+    func testNativePickerDelegateDeliversSelectedURLOnlyOnceAndHandlesCancel() throws {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.plainText], asCopy: true)
+        let fixture = URL(fileURLWithPath: "/tmp/fixture.txt")
+        var selected: [URL?] = []
+        let handler = ComposerFilePicker.Coordinator { selected.append($0) }
+        handler.documentPicker(picker, didPickDocumentsAt: [fixture])
+        handler.documentPickerWasCancelled(picker)
+        XCTAssertEqual(selected.count, 1)
+        XCTAssertEqual(selected.first ?? nil, fixture)
+
+        let cancel = ComposerFilePicker.Coordinator { selected.append($0) }
+        cancel.documentPickerWasCancelled(picker)
+        XCTAssertEqual(selected.count, 2)
+        XCTAssertNil(selected.last ?? nil)
+    }
+
+    @MainActor
+    func testCopiedFileImportPreservesDocumentBytesAndImageHandling() throws {
+        let folder = freshDirectory()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let bytes = Data("a,b\n1,2".utf8)
+        let url = folder.appendingPathComponent("fixture.csv")
+        try bytes.write(to: url)
+        guard case .document(let doc) = try MessageFilePreparation.prepare(url, sendOriginal: true) else {
+            return XCTFail("Expected original file for ChatGPT via VPS")
+        }
+        XCTAssertEqual(doc.data, bytes)
+        XCTAssertEqual(doc.name, "fixture.csv")
+        guard case .text(let copy) = try MessageFilePreparation.prepare(url, sendOriginal: false) else {
+            return XCTFail("Expected extracted text for other providers")
+        }
+        XCTAssertEqual(copy.text, "a,b\n1,2")
+        let png = try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { _ in }.pngData())
+        let photo = folder.appendingPathComponent("fixture.png")
+        try png.write(to: photo)
+        guard case .image(let prepared) = try MessageFilePreparation.prepare(photo, sendOriginal: true) else {
+            return XCTFail("Expected the existing image attachment path")
+        }
+        XCTAssertEqual(Array(prepared.data.prefix(3)), [0xFF, 0xD8, 0xFF])
+    }
+
+    @MainActor
+    func testStagedTextFileCanBeRemovedAndReachesProviderOnlyOnSend() async throws {
+        let folder = freshDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let provider = AgentFixture()
+        let repo = try WorkspaceRepository(directory: folder, inMemory: true)
+        let model = try WorkspaceModel(repository: repo, credentials: FixtureCredentials(), providers: [provider])
+        await model.connect(.openAI)
+        let removed = ComposerTextFile(name: "removed.txt", text: "Not sent")
+        model.addTextFile(removed)
+        model.removeTextFile(removed.id)
+        XCTAssertFalse(model.canSend)
+        model.addTextFile(ComposerTextFile(name: "checked.csv", text: "a,b"))
+        XCTAssertTrue(model.canSend)
+        XCTAssertTrue(model.draft.isEmpty)
+        model.send()
+        for _ in 0..<100 where model.activeGeneration != nil { await Task.yield() }
+        XCTAssertTrue(model.textFiles.isEmpty)
+        XCTAssertEqual(provider.requests.first?.turns.last?.text, "[File: checked.csv]\na,b")
+    }
+
+
+
     @MainActor
     func testDraftAndStagedImageSurviveRepositoryReopen() throws {
         let path = freshDirectory()
@@ -267,22 +334,8 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(messages.last?.status, .stopped)
     }
 
-    func testArtifactsExtractCompletedFencesAndValidateCharts() throws {
-        let chat = Conversation(title: "Example", provider: .openAI, model: "fixture")
-        let tags = ["html", "swift", "mermaid", "chart", "document", "markdown", "svg"]
-        let text = tags.map { "~~~\($0)\nsource\n~~~" }.joined(separator: "\n")
-        var message = Message(role: .assistant, text: text)
-        XCTAssertEqual(Artifact.extract(message, in: chat).map(\.kind),
-                       [.html, .code, .mermaid, .chart, .document, .markdown, .svg])
-        message.status = .generating
-        XCTAssertTrue(Artifact.extract(message, in: chat).isEmpty)
-        XCTAssertEqual(ArtifactPoint.parse(#"[{"label":"Jan","value":42}]"#)?.first?.value, 42)
-        XCTAssertNil(ArtifactPoint.parse("[]"))
-        XCTAssertNil(ArtifactPoint.parse("invalid"))
-    }
-
     @MainActor
-    func testAgentRunAndEditedArtifactSurviveReopen() async throws {
+    func testAgentRunSurvivesReopen() async throws {
         let path = freshDirectory()
         defer { try? FileManager.default.removeItem(at: path) }
         let repository = try WorkspaceRepository(directory: path)
@@ -299,12 +352,9 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertNil(model.agentStep)
         let chat = try XCTUnwrap(model.activeConversation)
         let reply = try XCTUnwrap(model.messages.last)
-        let item = try XCTUnwrap(Artifact.extract(reply, in: chat).first)
-        try model.saveArtifact(item, source: "Edited")
         let reopened = try WorkspaceRepository(directory: path)
         let saved = try XCTUnwrap(reopened.messages(in: chat.id).last)
         XCTAssertEqual(saved.text, reply.text)
-        XCTAssertEqual(Artifact.extract(saved, in: chat).first?.source, "Edited")
     }
 
     @MainActor

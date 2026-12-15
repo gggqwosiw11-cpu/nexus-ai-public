@@ -1,5 +1,25 @@
 import SwiftUI
 
+struct GlassDrawerBackdrop: View {
+    @Environment(\.workspaceStyle) private var style
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        ZStack {
+            if reduceTransparency {
+                style.drawer
+            } else {
+                UIVisualEffectViewRepresentable(
+                    style: style.dark ? .systemThinMaterialDark : .systemThinMaterialLight,
+                    radius: 0
+                )
+                style.drawer.opacity(style.dark ? 0.32 : 0.18)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
 struct GlassDrawer: View {
     @ObservedObject var model: WorkspaceModel
     let isOpen: Bool
@@ -7,7 +27,6 @@ struct GlassDrawer: View {
     let settings: () -> Void
     @Environment(\.workspaceStyle) private var style
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.dynamicTypeSize) private var textSize
     @FocusState private var searchFocused: Bool
     @State private var search = ""
@@ -29,6 +48,7 @@ struct GlassDrawer: View {
             actions
             searchField
             history
+                .frame(maxHeight: .infinity)
                 .layoutPriority(1)
             Rectangle().fill(style.text.opacity(0.14))
                 .frame(height: 1)
@@ -41,24 +61,9 @@ struct GlassDrawer: View {
             .accessibilityIdentifier("workspaceSettings")
         }
         .padding(.horizontal, style.metric(10))
-        .padding(.vertical, style.metric(8))
+        .padding(.top, style.metric(8))
+        .padding(.bottom, style.metric(4))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background {
-            ZStack {
-                if reduceTransparency {
-                    style.drawer
-                } else {
-                    UIVisualEffectViewRepresentable(
-                        style: style.dark ? .systemThinMaterialDark : .systemThinMaterialLight,
-                        radius: 0
-                    )
-                    style.drawer.opacity(style.dark ? 0.32 : 0.18)
-                }
-            }
-            .ignoresSafeArea(edges: .vertical)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-        }
         .task(id: search) {
             guard !search.isEmpty else { matches = []; return }
             try? await Task.sleep(nanoseconds: 180_000_000)
@@ -187,7 +192,7 @@ struct GlassDrawer: View {
                 }
             }
             .padding(.top, 3)
-            .padding(.bottom, 12)
+            .padding(.bottom, 3)
         }
         .scrollDismissesKeyboard(.interactively)
         .accessibilityIdentifier("workspaceHistory")

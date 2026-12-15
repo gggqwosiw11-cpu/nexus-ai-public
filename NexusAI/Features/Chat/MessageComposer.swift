@@ -1,6 +1,6 @@
 import SwiftUI
 import UIKit
-import UniformTypeIdentifiers
+
 
 enum AttachmentSource: Equatable { case photos, camera, files }
 
@@ -18,7 +18,13 @@ struct GlassComposer: View {
     @State private var autoSendCapture = false
     @State private var loadingPhotos = false
     @State private var selectedImage: StagedImage?
-    @State private var showFiles = false
+    private struct FileImport: Identifiable {
+        let id = UUID()
+        let draft: UUID
+        let sendOriginal: Bool
+    }
+    @State private var fileImport: FileImport?
+    @State private var importingFile = false
     @State private var attachmentDraft: UUID?
     @StateObject private var dictation = VoiceDictation()
 
@@ -55,8 +61,11 @@ struct GlassComposer: View {
                 attach(images)
             }
         }
-        .fileImporter(isPresented: $showFiles, allowedContentTypes: model.canAttachVPSDocuments ? [.item] : [.image, .pdf, .text, .sourceCode, .commaSeparatedText, .json, UTType(filenameExtension: "md") ?? .plainText], allowsMultipleSelection: false) { result in
-            importFile(result)
+        .sheet(item: $fileImport) { request in
+            ComposerFilePicker(contentTypes: MessageFilePreparation.contentTypes(sendOriginal: request.sendOriginal)) { url in
+                if let url { importFile(url, request: request) }
+                fileImport = nil
+            }
         }
         .fullScreenCover(isPresented: $showCamera) {
             AttachmentCamera(autoSend: autoSendCapture) { photo in
@@ -97,6 +106,18 @@ struct GlassComposer: View {
                     Text("Choose ChatGPT � VPS or remove the attached files.")
                         .workspaceFont(.caption2).padding(.horizontal, style.metric(14))
                 }
+            }
+            ForEach(model.textFiles) { document in
+                HStack {
+                    Label(document.name, systemImage: "doc.text").lineLimit(1)
+                    Text("Text").foregroundStyle(style.secondary)
+                    Spacer()
+                    Button { model.removeTextFile(document.id) } label: { Image(systemName: "xmark.circle") }
+                        .accessibilityLabel("Remove file")
+                }
+                .workspaceFont(.caption)
+                .padding(.horizontal, style.metric(14))
+                .padding(.vertical, style.metric(5))
             }
             if !model.images.isEmpty && model.officialDestination != nil {
                 Text("Attached images stay in Nexus AI.")
@@ -153,7 +174,7 @@ struct GlassComposer: View {
             ZStack {
                 GlassCardSurface(radius: style.metric(16))
                     .frame(width: style.metric(32), height: style.metric(32))
-                if loadingPhotos {
+                if importingFile { ProgressView().controlSize(.small).accessibilityLabel("Importing file") } else if loadingPhotos {
                     ProgressView().controlSize(.small).accessibilityLabel("Preparing images")
                 } else {
                     Image(systemName: "plus")
@@ -165,8 +186,8 @@ struct GlassComposer: View {
             .contentShape(Circle())
         }
         .buttonStyle(GlassPress())
-        .accessibilityLabel(loadingPhotos ? "Preparing images" : "Attach images")
-        .disabled(model.images.count >= ImagePreparation.maximumCount || loadingPhotos)
+        .accessibilityLabel(importingFile ? "Importing file" : loadingPhotos ? "Preparing images" : "Attach images")
+        .disabled(importingFile || loadingPhotos)
         .animation(reduceMotion ? nil : GlassTokens.panelMotion, value: loadingPhotos)
     }
 
@@ -184,14 +205,14 @@ struct GlassComposer: View {
         ) {
             if generating { model.stop() }
             else {
-                guard model.canSend, !loadingPhotos else { return }
+                guard model.canSend, !loadingPhotos, !importingFile else { return }
                 dictation.cancel()
                 focused.wrappedValue = false
                 if model.preferences.haptics { UIImpactFeedbackGenerator(style: .soft).impactOccurred() }
                 model.send()
             }
         }
-        .disabled(!generating && (!model.canSend || loadingPhotos))
+        .disabled(!generating && (!model.canSend || loadingPhotos || importingFile))
     }
 
     private func startAttachment(_ source: AttachmentSource) {
@@ -202,7 +223,8 @@ struct GlassComposer: View {
         case .camera:
             autoSendCapture = model.preferences.autoSendPhotos == true
             showCamera = true
-        case .files: showFiles = true
+        case .files:
+            fileImport = FileImport(draft: model.draftSessionID, sendOriginal: model.canAttachVPSDocuments)
         }
     }
 
@@ -211,35 +233,28 @@ struct GlassComposer: View {
         for image in images { model.addImage(image) }
     }
 
-    private func importFile(_ result: Result<[URL], Error>) {
-        guard let target = attachmentDraft else { return }
-        loadingPhotos = true
+    private func importFile(_ url: URL, request: FileImport) {
+        guard model.draftSessionID == request.draft else { return }
+        importingFile = true
         Task {
-            defer { loadingPhotos = false }
+            defer { importingFile = false }
             do {
-                guard let url = try result.get().first else { return }
-                let vps = model.canAttachVPSDocuments
-                let document = VPSDocument.extensions.contains(url.pathExtension.lowercased())
-                if vps && !document && UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) != true { throw VPSFailure.invalid }
-                let limit = vps && document ? VPSDocument.maximumBytes : ImagePreparation.maximumInput
-                let data = try await Task.detached(priority: .userInitiated) { try ImagePreparation.readSelectedFile(url, maxBytes: limit) }.value
-                guard model.draftSessionID == target else { return }
-                if vps && document {
-                    guard model.canAttachVPSDocuments else { return }
-                    model.addDocument(try VPSDocument(name: url.lastPathComponent, data: data))
-                } else if url.pathExtension.lowercased() != "pdf", UIImage(data: data) != nil {
-                    model.addImage(try ImagePreparation.prepare(data, name: url.lastPathComponent))
-                } else {
-                    let text = try await Task.detached(priority: .userInitiated) {
-                        try MessageFilePreparation.text(data, filename: url.lastPathComponent)
-                    }.value
-                    guard model.draftSessionID == target else { return }
-                    model.draft += (model.draft.isEmpty ? "" : "\n\n") + "[File: \(url.lastPathComponent)]\n\(text)"
+                let staged = try await Task.detached(priority: .userInitiated) {
+                    try MessageFilePreparation.prepare(url, sendOriginal: request.sendOriginal)
+                }.value
+                guard model.draftSessionID == request.draft else { return }
+                switch staged {
+                case .image(let image): model.addImage(image)
+                case .document(let doc):
+                    guard model.canAttachVPSDocuments else { throw VPSFailure.invalid }
+                    model.addDocument(doc)
+                case .text(let doc): model.addTextFile(doc)
                 }
-            } catch { if model.draftSessionID == target { model.report(error) } }
+            } catch {
+                if model.draftSessionID == request.draft { model.report(error) }
+            }
         }
     }
-
     private var thumbnails: some View {
         ScrollView(.horizontal) {
             HStack(spacing: max(4, style.metric(8))) {

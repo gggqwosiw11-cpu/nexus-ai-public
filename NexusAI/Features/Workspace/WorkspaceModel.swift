@@ -24,8 +24,25 @@ final class WorkspaceModel: ObservableObject {
     @Published var confirmChatGPTPlan = false
     @Published private(set) var showManageUsageOnError = false
     @Published private(set) var draftProject: UUID?
-    private(set) var draftSessionID = UUID() { didSet { documents = [] } }
+    private(set) var draftSessionID = UUID() { didSet { documents = []; textFiles = [] } }
     @Published private(set) var documents: [VPSDocument] = []
+    @Published private(set) var textFiles: [ComposerTextFile] = []
+
+    func addTextFile(_ file: ComposerTextFile) {
+        guard textFiles.count < 8,
+              textFiles.reduce(file.prompt.utf8.count, { $0 + $1.prompt.utf8.count }) <= 100_000 else {
+            report(WorkspaceError.fileTooLarge)
+            return
+        }
+        textFiles.append(file)
+    }
+
+    func removeTextFile(_ id: UUID) { textFiles.removeAll { $0.id == id } }
+
+    private var preparedDraftText: String {
+        ([draft.trimmingCharacters(in: .whitespacesAndNewlines)] + textFiles.map(\.prompt))
+            .filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
     var canAttachVPSDocuments: Bool { usesVPS && draftProvider == .openAI }
 
     func addDocument(_ document: VPSDocument) {
@@ -143,7 +160,7 @@ final class WorkspaceModel: ObservableObject {
     var canUseChatGPTPlan: Bool { chatGPTConnection == .connected && chatGPTProvider != nil }
     var hasChatGPTSession: Bool { chatGPT?.registration?.grant != nil }
     var canSend: Bool {
-        let hasText = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasText = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !textFiles.isEmpty
         if !documents.isEmpty && (!canAttachVPSDocuments || !VPSDocument.fits(documents, images: images.map(\.data))) { return false }
         if officialDestination != nil {
             return generation == nil && activeConversation?.pendingHandoff == nil && hasText
@@ -180,17 +197,6 @@ final class WorkspaceModel: ObservableObject {
 
     @Published var agentEnabled = false
     @Published private(set) var agentStep: String?
-
-    func saveArtifact(_ item: Artifact, source: String) throws {
-        guard source.utf8.count <= 2_000_000 else { throw WorkspaceError.fileTooLarge }
-        guard var message = try repository.messages(in: item.conversationID).first(where: { $0.id == item.messageID }),
-              message.status == .complete else { throw WorkspaceError.missingRecord }
-        var edits = message.artifactEdits ?? [:]
-        edits[String(item.index)] = source
-        message.artifactEdits = edits
-        try repository.saveMessage(message, in: item.conversationID)
-        if let index = messages.firstIndex(where: { $0.id == message.id }) { messages[index] = message }
-    }
 
     func newConversation(project: UUID? = nil) {
         guard persistDraft() else { return }
@@ -589,7 +595,7 @@ final class WorkspaceModel: ObservableObject {
                 beginGeneration(adapter, key: key, plan: plan, request: request, conversation: conversation, assistant: assistant)
                 return
             }
-            let input = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+            let input = preparedDraftText
             guard !input.isEmpty || !images.isEmpty else { return }
             var conversation = activeConversation ?? Conversation(
                 title: makeTitle(input), provider: draftProvider, model: draftModel,
@@ -774,6 +780,7 @@ final class WorkspaceModel: ObservableObject {
         draft = ""
         images = []
         documents = []
+        textFiles = []
         restoringDraft = false
     }
 
@@ -883,7 +890,7 @@ extension WorkspaceModel {
     private func sendToVPS() {
         do {
             guard let config = try VPSConnection.load() else { throw VPSFailure.setup }
-            let input = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+            let input = preparedDraftText
             let documents = self.documents
             guard !input.isEmpty || !images.isEmpty || !documents.isEmpty else { return }
             guard documents.isEmpty || (canAttachVPSDocuments && VPSDocument.fits(documents, images: images.map(\.data))) else { throw VPSFailure.invalid }
@@ -950,7 +957,7 @@ extension WorkspaceModel {
     }
 
     private func startHandoff(_ destination: ExternalDestination) {
-        let input = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let input = preparedDraftText
         guard !input.isEmpty else { return }
         do {
             if let pendingHandoff { displayedHandoff = pendingHandoff; return }
