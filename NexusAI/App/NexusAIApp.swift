@@ -206,7 +206,8 @@ private struct WorkspaceRoot: View {
             ? "Swift example with an intentionally long model name for compact composer layout"
             : "Swift example"
         try storage.save(ProviderSettings(catalog: [
-            AIModel(provider: .openAI, id: "swift-fixture", name: modelName, summary: "Responses API", vision: true)
+            AIModel(provider: .openAI, id: "swift-fixture", name: modelName, summary: "Responses API", vision: true,
+                    tools: ProcessInfo.processInfo.arguments.contains("--ui-testing-file-tools"))
         ]), for: .openAI)
         try storage.save(ProviderSettings(catalog: [
             AIModel(provider: .gemini, id: "gemini-fixture", name: "Gemini example",

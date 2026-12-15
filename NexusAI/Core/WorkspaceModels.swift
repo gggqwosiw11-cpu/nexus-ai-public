@@ -106,6 +106,25 @@ struct Message: Codable, Identifiable, Equatable {
         guard role == .user, sentFiles?.isEmpty == false, let displayPrompt else { return text }
         return displayPrompt
     }
+
+    mutating func validateSentFileSummary(maximumBytes: Int) {
+        guard sentFiles != nil || displayPrompt != nil else { return }
+        // Up to eight extracted files plus eight originals after switching to VPS.
+        guard role == .user, let files = sentFiles, let first = files.first, files.count <= 16,
+              Set(files.map(\.id)).count == files.count,
+              files.allSatisfy({ file in
+                  !file.name.isEmpty && file.name.utf8.count <= 1024 &&
+                  !file.name.contains("/") && !file.name.contains("\\") &&
+                  file.name.rangeOfCharacter(from: .controlCharacters) == nil &&
+                  (file.bytes.map { (1...maximumBytes).contains($0) } ?? true)
+              }),
+              let prompt = displayPrompt, prompt == prompt.trimmingCharacters(in: .whitespacesAndNewlines),
+              text == prompt || text.hasPrefix((prompt.isEmpty ? "" : prompt + "\n\n") + "[File: \(first.name)]\n") else {
+            sentFiles = nil
+            displayPrompt = nil
+            return
+        }
+    }
 }
 
 struct GenerationSettings: Codable, Equatable {

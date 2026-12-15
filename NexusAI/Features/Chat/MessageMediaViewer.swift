@@ -17,13 +17,9 @@ private enum MessageMediaFiles {
 
     static func shareCopy(for item: Attachment, from source: URL) throws -> URL {
         let fm = FileManager.default
-        let staging = fm.temporaryDirectory.appendingPathComponent("NexusMediaExports", isDirectory: true)
+        let staging = MediaExportCache.directory
         try fm.createDirectory(at: staging, withIntermediateDirectories: true)
-        let old = try? fm.contentsOfDirectory(at: staging, includingPropertiesForKeys: [.contentModificationDateKey])
-        for url in old ?? [] {
-            if let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
-               date < Date().addingTimeInterval(-48 * 60 * 60) { try? fm.removeItem(at: url) }
-        }
+        MediaExportCache.purgeExpired()
         let directory = staging.appendingPathComponent(item.id.uuidString, isDirectory: true)
         let unsafe = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "/\\:"))
         let cleanName = item.name.components(separatedBy: unsafe).joined(separator: "_")
@@ -31,7 +27,10 @@ private enum MessageMediaFiles {
         let stem = proposed.isEmpty ? "Attachment" : String(proposed.prefix(48))
         let ext = source.pathExtension
         let target = directory.appendingPathComponent(stem + (ext.isEmpty ? "" : "." + ext), isDirectory: false)
-        if fm.fileExists(atPath: target.path) { return target }
+        if fm.fileExists(atPath: target.path) {
+            try? fm.setAttributes([.modificationDate: Date()], ofItemAtPath: directory.path)
+            return target
+        }
         // Completed writes become visible atomically. An overlapping open can
         // reuse this immutable attachment's existing share copy.
         let scratch = staging.appendingPathComponent(UUID().uuidString, isDirectory: true)

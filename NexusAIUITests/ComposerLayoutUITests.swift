@@ -21,6 +21,7 @@ final class ComposerLayoutUITests: XCTestCase {
         attach.tap()
         let files = app.buttons["attachmentFiles"]
         XCTAssertTrue(files.waitForExistence(timeout: 6))
+        XCTAssertFalse(app.buttons["attachmentCreateFiles"].exists)
         expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: keyboard)
         waitForExpectations(timeout: 8)
 
@@ -43,6 +44,37 @@ final class ComposerLayoutUITests: XCTestCase {
         app.buttons["Close attachment panel"].tap()
         XCTAssertTrue(attach.waitForExistence(timeout: 5))
         XCTAssertEqual(composer.value as? String, "Keep this draft")
+    }
+
+    func testFileCreationNeedsOptInAndCanCollapseWithoutSending() {
+        let app = XCUIApplication()
+        app.launchArguments += ["--ui-testing", "--ui-testing-chat", "--ui-testing-native-send",
+                                "--ui-testing-file-tools", "-AppleLanguages", "(en)"]
+        app.launch()
+
+        let attach = app.buttons["Attach images"]
+        XCTAssertTrue(attach.waitForExistence(timeout: 10))
+        let transcript = app.scrollViews["transcriptViewport"]
+        let initialBottom = transcript.frame.maxY
+        let active = app.buttons["Create files: On"]
+        XCTAssertFalse(active.exists)
+        attach.tap()
+        let create = app.buttons["attachmentCreateFiles"]
+        XCTAssertTrue(create.waitForExistence(timeout: 5))
+        XCTAssertLessThan(create.frame.maxY, app.buttons["attachmentFiles"].frame.minY)
+        create.tap()
+        let enable = app.buttons["Enable for next message"]
+        XCTAssertTrue(enable.waitForExistence(timeout: 5))
+        XCTAssertFalse(active.exists)
+        enable.tap()
+        XCTAssertTrue(active.waitForExistence(timeout: 5))
+        XCTAssertLessThanOrEqual(active.frame.maxY, attach.frame.minY + 1)
+        XCTAssertGreaterThanOrEqual(active.frame.minY, transcript.frame.maxY - 1)
+        active.tap()
+        expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: active)
+        waitForExpectations(timeout: 5)
+        XCTAssertEqual(transcript.frame.maxY, initialBottom, accuracy: 3)
+        XCTAssertFalse(app.buttons["Send message"].isEnabled)
     }
 
     func testModelSelectorBelowHeaderAndDraftCanGrow() {

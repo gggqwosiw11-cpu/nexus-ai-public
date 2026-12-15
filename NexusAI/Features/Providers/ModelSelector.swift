@@ -364,6 +364,7 @@ struct ModelDetails: View {
     }
 
     @ViewBuilder private var capabilities: some View {
+        if model.isImageGenerationModel { Label("Creates images", systemImage: "photo.badge.plus") }
         if model.vision { Label("Vision", systemImage: "photo") }
         if model.streaming { Label("Streaming", systemImage: "waveform") }
         if model.tools { Label("Tools", systemImage: "wrench") }

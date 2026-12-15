@@ -476,6 +476,7 @@ final class WorkspaceModel: ObservableObject {
         guard !checkingProviders.contains(provider) else { return }
         do {
             try credentials.remove(provider)
+            if provider == draftProvider { generateFiles = false }
             connectedKeys.remove(provider)
             let settings = ProviderSettings()
             try repository.save(settings, for: provider)
@@ -670,7 +671,7 @@ final class WorkspaceModel: ObservableObject {
         activeGeneration = conversation.id
         generationUsesChatGPT = plan
         response.reset()
-        let agent = agentEnabled && !request.model.isImageGenerationModel
+        let agent = agentEnabled && !request.model.isImageGenerationModel && !request.generateFiles
         agentEnabled = false
         generation = Task { await run(adapter, agent: agent, key: key, plan: plan, request: request, conversation: conversation, assistant: assistant) }
     }

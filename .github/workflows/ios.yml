@@ -49,6 +49,7 @@ jobs:
         run: |
           tests=(-only-testing:NexusAIUITests/ComposerLayoutUITests
                  -only-testing:NexusAIUITests/MediaPolishUITests
+                 -only-testing:NexusAIUITests/ChatReadabilityUITests
                  -only-testing:NexusAIUITests/ResponsiveAuditUITests/testLargestTextKeepsWorkspaceAndSettingsNavigationReachable
                  -only-testing:NexusAIUITests/WorkspaceUITests/testLargestTextKeepsComposerControlsReachable
                  -only-testing:NexusAIUITests/WorkspaceUITests/testLongWorkspaceHistoryScrollsWithFixedControls)

@@ -128,15 +128,19 @@ final class WorkspaceRepository {
     }
 
     func deleteConversation(_ id: UUID) throws {
+        let deleted = try Self.attachmentIDs(in: context, conversationID: id)
         try transaction {
             if let record = try find("Conversation", id as NSUUID) { context.delete(record) }
         }
+        MediaExportCache.removeCopies(for: deleted)
         try? removeOrphans()
         try? FileManager.default.removeItem(at: draftsDirectory.appendingPathComponent(id.uuidString))
     }
 
     func clearHistory() throws {
+        let deleted = try Self.attachmentIDs(in: context)
         try transaction { try all("Conversation").forEach(context.delete) }
+        MediaExportCache.removeCopies(for: deleted)
         try? removeOrphans()
         try? FileManager.default.removeItem(at: draftsDirectory)
     }
@@ -306,6 +310,7 @@ final class WorkspaceRepository {
             for messageIndex in threads[index].messages.indices {
                 var message = threads[index].messages[messageIndex]
                 message.id = UUID()
+                message.validateSentFileSummary(maximumBytes: ImagePreparation.maximumInput)
                 if message.status == .generating { message.status = .interrupted }
                 let isReply = message.role == .assistant
                 var media = ReplyMedia()
@@ -401,6 +406,7 @@ final class WorkspaceRepository {
         guard let coordinator = context.persistentStoreCoordinator else { return }
         let directory = attachmentsDirectory
         let candidates = try await Task.detached(priority: .utility) {
+            MediaExportCache.purgeExpired()
             let inspection = NSManagedObjectContext(concurrencyType: .privateQueueConcurrencyType)
             inspection.persistentStoreCoordinator = coordinator
             return try inspection.performAndWait {
@@ -426,17 +432,24 @@ final class WorkspaceRepository {
     private nonisolated static func orphanFiles(in context: NSManagedObjectContext, directory: URL) throws -> [URL] {
         let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         guard !files.isEmpty else { return [] }
-        let request = NSFetchRequest<NSDictionary>(entityName: "Attachment")
-        request.resultType = .dictionaryResultType
-        request.propertiesToFetch = ["id"]
-        let live = try Set(context.fetch(request).map { record in
-            guard let id = record["id"] as? UUID else { throw WorkspaceError.missingRecord }
-            return id
-        })
+        let live = try attachmentIDs(in: context)
         return files.filter { file in
             guard let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent) else { return false }
             return !live.contains(id)
         }
+    }
+
+    private nonisolated static func attachmentIDs(in context: NSManagedObjectContext, conversationID: UUID? = nil) throws -> Set<UUID> {
+        let request = NSFetchRequest<NSDictionary>(entityName: "Attachment")
+        request.resultType = .dictionaryResultType
+        request.propertiesToFetch = ["id"]
+        if let conversationID {
+            request.predicate = NSPredicate(format: "message.conversation.id == %@", argumentArray: [conversationID as NSUUID])
+        }
+        return try Set(context.fetch(request).map { record in
+            guard let id = record["id"] as? UUID else { throw WorkspaceError.missingRecord }
+            return id
+        })
     }
 
     private func all(_ entity: String) throws -> [NSManagedObject] {
