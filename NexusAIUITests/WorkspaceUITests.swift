@@ -217,7 +217,7 @@ final class WorkspaceUITests: XCTestCase {
         let drawer = app.descendants(matching: .any)["workspaceDrawer"].firstMatch
         XCTAssertTrue(drawer.exists)
         let window = app.windows.firstMatch.frame
-        XCTAssertEqual(drawer.frame.width, window.width * 0.56, accuracy: 3)
+        XCTAssertEqual(app.buttons["workspaceScrim"].frame.minX - window.minX, window.width * 0.56, accuracy: 3)
         XCTAssertGreaterThan(drawer.frame.height, window.height * 0.82)
         XCTAssertFalse(app.keyboards.firstMatch.exists)
         capture("12-sidebar-reference-with-chat", in: app)
@@ -278,7 +278,7 @@ final class WorkspaceUITests: XCTestCase {
         toggle.tap()
         let drawer = app.descendants(matching: .any)["workspaceDrawer"].firstMatch
         XCTAssertTrue(drawer.waitForExistence(timeout: 4))
-        XCTAssertEqual(drawer.frame.width, app.windows.firstMatch.frame.width * 0.56, accuracy: 3)
+        XCTAssertEqual(app.buttons["workspaceScrim"].frame.minX - app.windows.firstMatch.frame.minX, app.windows.firstMatch.frame.width * 0.56, accuracy: 3)
         capture("22-sidebar-reference-with-chat", in: app)
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.45)).tap()
         XCTAssertTrue(toggle.waitForExistence(timeout: 4))
@@ -402,7 +402,7 @@ final class WorkspaceUITests: XCTestCase {
         app.buttons["openWorkspace"].tap()
         XCTAssertTrue(app.textFields["historySearch"].waitForExistence(timeout: 4))
         let drawer = app.descendants(matching: .any)["workspaceDrawer"].firstMatch
-        XCTAssertEqual(drawer.frame.width, app.windows.firstMatch.frame.width * 0.56, accuracy: 3)
+        XCTAssertEqual(app.buttons["workspaceScrim"].frame.minX - app.windows.firstMatch.frame.minX, app.windows.firstMatch.frame.width * 0.56, accuracy: 3)
         let newConversation = app.buttons["workspaceNewConversation"]
         let newProject = app.buttons["newProject"]
         let search = app.textFields["historySearch"]

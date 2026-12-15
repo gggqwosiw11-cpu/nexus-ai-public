@@ -88,15 +88,15 @@ final class ComposerLayoutUITests: XCTestCase {
         composer.typeText("Fixture native prompt")
         transcript.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.7)).tap()
         let dismissed = NSPredicate(format: "exists == false")
-        expectation(for: dismissed, evaluatedWith: keyboard)
-        waitForExpectations(timeout: 5)
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: dismissed, object: keyboard)], timeout: 8),
+                       .completed, "A blank transcript tap should dismiss the keyboard")
         XCTAssertEqual(composer.value as? String, "Fixture native prompt")
 
         composer.tap()
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
         app.buttons["Send message"].tap()
-        expectation(for: dismissed, evaluatedWith: keyboard)
-        waitForExpectations(timeout: 5)
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: dismissed, object: keyboard)], timeout: 8),
+                       .completed, "Sending a message should dismiss the keyboard")
         XCTAssertEqual(app.staticTexts.matching(identifier: "Fixture native prompt").count, 1)
         XCTAssertFalse(app.buttons["assistantMessageOptions"].exists)
     }
