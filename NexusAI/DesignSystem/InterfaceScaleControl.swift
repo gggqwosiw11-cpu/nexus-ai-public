@@ -8,12 +8,11 @@ struct InterfaceScaleControl: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: style.metric(3)) {
-            HStack {
-                Text("Interface Scale").workspaceFont(.subheadline, weight: .semibold)
-                Spacer(minLength: 4)
-                Text("\(percent)%").workspaceFont(.footnote).monospacedDigit()
+            GlassValueLabel(
+                title: Text("Interface Scale").workspaceFont(.subheadline, weight: .semibold),
+                value: Text("\(percent)%").workspaceFont(.footnote).monospacedDigit()
                     .accessibilityIdentifier("interfaceScaleValue")
-            }
+            )
             HStack(spacing: style.metric(4)) {
                 GlassIconButton(symbol: "minus", label: "Decrease interface scale", quiet: true) {
                     model.setInterfaceScale(percent - InterfaceScale.step)

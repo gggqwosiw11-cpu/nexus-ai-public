@@ -21,6 +21,9 @@ struct TranscriptView: View {
                                 availableWidth: max(0, viewport.size.width - style.gutter * 2),
                                 response: model.response,
                                 isGenerating: model.activeGeneration == model.activeConversation?.id && message.status == .generating,
+                                checkVPSTask: model.canResumeVPS(message.id) ? {
+                                    model.resumeVPS(messageID: message.id)
+                                } : nil,
                                 mediaLayoutChanged: {
                                     guard following, message.id == model.messages.last?.id else { return }
                                     DispatchQueue.main.async { if following { reader.scrollTo("end", anchor: .bottom) } }
@@ -125,6 +128,7 @@ private struct MessageView: View {
     let availableWidth: CGFloat
     let response: LiveResponse
     let isGenerating: Bool
+    let checkVPSTask: (() -> Void)?
     let mediaLayoutChanged: () -> Void
     @Environment(\.workspaceStyle) private var style
     @ScaledMetric(relativeTo: .body) private var markdownScale: CGFloat = 1
@@ -208,6 +212,10 @@ private struct MessageView: View {
                     if let error = message.generationError {
                         Text(error).workspaceFont(.footnote).textSelection(.enabled)
                             .accessibilityIdentifier("messageError")
+                    }
+                    if let checkVPSTask {
+                        GlassButton(title: "Check VPS task", symbol: "arrow.clockwise", action: checkVPSTask)
+                            .accessibilityIdentifier("checkVPSTask")
                     }
                 }
                 .foregroundStyle(style.secondary)

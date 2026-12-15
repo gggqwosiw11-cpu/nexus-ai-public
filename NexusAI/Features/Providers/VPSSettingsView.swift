@@ -12,23 +12,23 @@ struct VPSSettingsView: View {
     @State private var removing = false
 
     var body: some View {
-        GlassSheet(title: Text("VPS")) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+        GlassSettingsPage(title: Text("VPS"), scrollID: "vpsSettingsContent", spacing: 16) {
+                Group {
                     GlassSection(title: "ChatGPT and Gemini") {
                         Text(model.vpsConfigured ? "VPS configured" : "Import the private connection file from your server.")
                             .workspaceFont(.subheadline)
-                        GlassActionRow(title: "Import connection file", symbol: "folder") { importing = true }
-                        HStack(spacing: 8) {
-                            Text("Or copy the configuration as text:")
-                                .workspaceFont(.caption)
-                            PasteButton(payloadType: String.self) { values in
-                                guard let text = values.first else { return }
-                                do { try importConnection(Data(text.utf8)) }
-                                catch { showImportError() }
+                        GlassActionRow(title: "Import connection file", symbol: "folder", wrapsTitle: true) { importing = true }
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: style.metric(8)) {
+                                pasteHint.fixedSize(horizontal: true, vertical: false)
+                                pasteConnection
                             }
-                            .accessibilityLabel("Paste VPS connection")
+                            VStack(alignment: .leading, spacing: style.metric(5)) {
+                                pasteHint
+                                pasteConnection
+                            }
                         }
+                        .padding(.vertical, style.metric(5))
                     }
                     if let connection = config {
                         GlassSection(title: "HTTPS address") {
@@ -41,6 +41,8 @@ struct VPSSettingsView: View {
                             Text("Certificate SHA-256").workspaceFont(.caption)
                             Text(verbatim: connection.fingerprint)
                                 .workspaceFont(.caption, design: .monospaced).textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("vpsCertificateFingerprint")
                         }
                         GlassButton(title: "Test and save", symbol: "checkmark", prominent: true) {
                             save(connection)
@@ -53,12 +55,10 @@ struct VPSSettingsView: View {
                     Text("Nexus sends messages and supported attachments over HTTPS to your VPS. Model access depends on the provider set up there. API keys stay on this device.")
                         .workspaceFont(.footnote).foregroundStyle(style.secondary)
                     if model.vpsConfigured {
-                        GlassActionRow(title: "Disconnect VPS", symbol: "trash", destructive: true) { removing = true }
+                        GlassActionRow(title: "Disconnect VPS", symbol: "trash", destructive: true, wrapsTitle: true) { removing = true }
                     }
                 }
                 .disabled(busy || model.activeGeneration != nil)
-                .padding(style.gutter)
-            }
         }
         .onAppear { config = try? VPSConnection.load() }
         .confirmationDialog("Remove this connection from your iPhone?", isPresented: $removing) {
@@ -74,6 +74,21 @@ struct VPSSettingsView: View {
                 try importConnection(reader.read(upToCount: VPSConnection.maxImportBytes + 1) ?? Data())
             } catch { showImportError() }
         }
+    }
+
+    private var pasteHint: some View {
+        Text("Or copy the configuration as text:").workspaceFont(.caption)
+            .foregroundStyle(style.secondary)
+    }
+
+    private var pasteConnection: some View {
+        PasteButton(payloadType: String.self) { values in
+            guard let text = values.first else { return }
+            do { try importConnection(Data(text.utf8)) }
+            catch { showImportError() }
+        }
+        .accessibilityLabel("Paste VPS connection")
+        .accessibilityIdentifier("pasteVPSConnection")
     }
 
     private func importConnection(_ data: Data) throws {

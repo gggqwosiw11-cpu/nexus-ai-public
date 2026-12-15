@@ -56,6 +56,51 @@ final class ResponsiveAuditUITests: XCTestCase {
         }
     }
 
+    func testSettingsNavigationDoesNotOverlapFormsAtMaximumScale() {
+        let app = XCUIApplication()
+        app.launchArguments += ["--ui-testing", "--ui-testing-chat", "--ui-testing-largest-text",
+                                "-AppleLanguages", "(en)"]
+        app.launch()
+
+        let workspace = app.buttons["openWorkspace"]
+        guard workspace.waitForExistence(timeout: 12) else { return XCTFail("Workspace did not open") }
+        workspace.tap()
+        app.buttons["workspaceSettings"].tap()
+        let settings = app.scrollViews["settingsContent"]
+        guard settings.waitForExistence(timeout: 8) else { return XCTFail("Settings did not open") }
+
+        let increase = settings.buttons["increaseInterfaceScale"]
+        for _ in 0..<4 where increase.isEnabled { increase.tap() }
+        XCTAssertEqual(settings.staticTexts["interfaceScaleValue"].label, "120%")
+        let done = app.buttons["Done"].firstMatch
+        let fixedHeader = done.frame
+        XCTAssertTrue(done.isHittable)
+        XCTAssertGreaterThanOrEqual(settings.frame.minY, fixedHeader.maxY - 1)
+
+        let vps = settings.buttons["openVPSSettings"]
+        for _ in 0..<10 where !vps.isHittable { settings.swipeUp(velocity: .slow) }
+        guard vps.isHittable else { return XCTFail("Personal VPS row is not reachable") }
+        XCTAssertEqual(done.frame.minY, fixedHeader.minY, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(vps.frame.minX, settings.frame.minX)
+        XCTAssertLessThanOrEqual(vps.frame.maxX, settings.frame.maxX)
+        screenshot("settings-header-while-scrolling", app)
+        vps.tap()
+
+        let form = app.scrollViews["vpsSettingsContent"]
+        guard form.waitForExistence(timeout: 6) else { return XCTFail("VPS settings did not open") }
+        XCTAssertGreaterThanOrEqual(form.frame.minY, done.frame.maxY - 1)
+        let importFile = form.buttons["Import connection file"]
+        let paste = form.descendants(matching: .any)["pasteVPSConnection"].firstMatch
+        XCTAssertTrue(importFile.isHittable)
+        XCTAssertTrue(paste.exists)
+        for control in [importFile, paste] {
+            XCTAssertGreaterThan(control.frame.width, 0)
+            XCTAssertGreaterThanOrEqual(control.frame.minX, form.frame.minX)
+            XCTAssertLessThanOrEqual(control.frame.maxX, form.frame.maxX)
+        }
+        screenshot("settings-vps-maximum-scale", app)
+    }
+
     func testThemeSwitchUpdatesWorkspaceWithoutRelaunch() {
         let app = XCUIApplication()
         app.launchArguments += ["--ui-testing", "--ui-testing-chat", "-AppleLanguages", "(en)"]

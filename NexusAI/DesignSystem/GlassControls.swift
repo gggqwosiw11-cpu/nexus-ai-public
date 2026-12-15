@@ -260,6 +260,7 @@ struct GlassSegmentedControl<Value: Hashable>: View {
 
 struct GlassNavigationBar<Leading: View, Trailing: View>: View {
     let title: Text
+    var titleLines = 1
     @Environment(\.workspaceStyle) private var style
     @ViewBuilder var leading: Leading
     @ViewBuilder var trailing: Trailing
@@ -269,9 +270,11 @@ struct GlassNavigationBar<Leading: View, Trailing: View>: View {
             leading.frame(minWidth: style.control, alignment: .leading)
             title
                 .workspaceFont(.headline, weight: .semibold)
-                .compactControlLabel()
+                .lineLimit(titleLines)
+                .minimumScaleFactor(0.82)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
+                .padding(.vertical, titleLines > 1 ? 4 : 0)
                 .accessibilityAddTraits(.isHeader)
             trailing.frame(minWidth: style.control, alignment: .trailing)
         }
@@ -283,6 +286,7 @@ struct GlassNavigationBar<Leading: View, Trailing: View>: View {
 struct GlassSheet<Content: View>: View {
     let title: Text
     var dismissLabel: LocalizedStringKey = "Done"
+    var fixedNavigation = false
     @ViewBuilder var content: Content
     @Environment(\.dismiss) private var dismiss
     @Environment(\.workspaceStyle) private var style
@@ -293,17 +297,14 @@ struct GlassSheet<Content: View>: View {
                 // On iOS 16.4+ the clear presentation lets the blur sample the actual chat.
                 if #unavailable(iOS 16.4) { GlassBackground() }
                 GlassSurface(material: .frosted, radius: 0).ignoresSafeArea()
-                content
-                    .safeAreaInset(edge: .top, spacing: 0) {
-                        GlassNavigationBar(title: title) {
-                            GlassIconButton(symbol: "xmark", label: dismissLabel) { dismiss() }
-                        } trailing: {
-                            Color.clear.frame(width: style.control, height: 1).accessibilityHidden(true)
-                        }
-                        .padding(.horizontal, style.gutter)
-                        .padding(.top, 14)
-                        .padding(.bottom, 9)
+                if fixedNavigation {
+                    VStack(spacing: 0) {
+                        navigation
+                        content
                     }
+                } else {
+                    content.safeAreaInset(edge: .top, spacing: 0) { navigation }
+                }
             }
             .foregroundStyle(style.text)
             .tint(style.text)
@@ -311,11 +312,52 @@ struct GlassSheet<Content: View>: View {
         )
     }
 
+    private var navigation: some View {
+        GlassNavigationBar(title: title, titleLines: fixedNavigation ? 2 : 1) {
+            GlassIconButton(symbol: "xmark", label: dismissLabel) { dismiss() }
+        } trailing: {
+            Color.clear.frame(width: style.control, height: 1).accessibilityHidden(true)
+        }
+        .frame(maxWidth: fixedNavigation ? GlassSettingsMetrics.contentWidth : .infinity)
+        .padding(.horizontal, style.gutter)
+        .padding(.top, 14)
+        .padding(.bottom, 9)
+        .frame(maxWidth: .infinity)
+    }
+
     @ViewBuilder private func transparentPresentation<Body: View>(_ body: Body) -> some View {
         if #available(iOS 16.4, *) {
             body.presentationBackground(.clear)
         } else {
             body
+        }
+    }
+}
+
+private enum GlassSettingsMetrics {
+    static let contentWidth: CGFloat = 560
+}
+
+/// Keeps Settings forms and their scroll viewport aligned under the same glass navigation.
+struct GlassSettingsPage<Content: View>: View {
+    let title: Text
+    let scrollID: String
+    var spacing: CGFloat = 21
+    @ViewBuilder var content: Content
+    @Environment(\.workspaceStyle) private var style
+
+    var body: some View {
+        GlassSheet(title: title, fixedNavigation: true) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: style.metric(spacing)) { content }
+                    .frame(maxWidth: GlassSettingsMetrics.contentWidth)
+                    .padding(.horizontal, style.gutter)
+                    .padding(.top, style.metric(9))
+                    .padding(.bottom, style.metric(25))
+                    .frame(maxWidth: .infinity)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .accessibilityIdentifier(scrollID)
         }
     }
 }
@@ -329,10 +371,10 @@ struct GlassSection<Content: View>: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
                 .tracking(0.65)
-                .compactControlLabel()
                 .workspaceFont(.caption, weight: .semibold)
                 .foregroundStyle(style.secondary)
-                .padding(.leading, 5)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 5)
                 .accessibilityAddTraits(.isHeader)
             GlassCard { content }
         }
@@ -364,6 +406,7 @@ struct GlassActionRow: View {
     let title: LocalizedStringKey
     let symbol: String
     var destructive = false
+    var wrapsTitle = false
     let action: () -> Void
     @Environment(\.workspaceStyle) private var style
 
@@ -371,7 +414,14 @@ struct GlassActionRow: View {
         Button(role: destructive ? .destructive : nil, action: action) {
             HStack(spacing: 11) {
                 Image(systemName: symbol).frame(width: 21).accessibilityHidden(true)
-                Text(title).compactControlLabel().layoutPriority(1)
+                if wrapsTitle {
+                    Text(title).multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.vertical, style.metric(4))
+                        .layoutPriority(1)
+                } else {
+                    Text(title).compactControlLabel().layoutPriority(1)
+                }
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right").workspaceFont(.caption2, weight: .semibold).accessibilityHidden(true)
             }

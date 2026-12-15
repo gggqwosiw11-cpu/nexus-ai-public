@@ -38,25 +38,23 @@ struct CustomProviderEditor: View {
     }
 
     var body: some View {
-        GlassSheet(title: existing ? Text("Edit Custom Provider") : Text("Add Custom Provider")) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    connection
-                    modelFields
-                    GlassSection(title: "Advanced") {
-                        GlassToggle(title: "Custom headers and parameters", isOn: $advanced)
-                        if advanced { advancedFields }
-                    }
-                    if let error { Text(error).workspaceFont(.footnote).foregroundStyle(style.errorText).accessibilityIdentifier("customProviderError") }
-                    GlassButton(title: "Save Provider", symbol: "checkmark") { save() }
-                    if existing {
-                        GlassActionRow(title: "Delete Provider", symbol: "trash") { showDelete = true }
-                            .foregroundStyle(style.errorText)
-                    }
+        GlassSettingsPage(title: existing ? Text("Edit Custom Provider") : Text("Add Custom Provider"),
+                          scrollID: "customProviderSettingsContent", spacing: 16) {
+            Group {
+                connection
+                modelFields
+                GlassSection(title: "Advanced") {
+                    GlassToggle(title: "Custom headers and parameters", isOn: $advanced)
+                    if advanced { advancedFields }
                 }
-                .disabled(busy || !loaded)
-                .padding(.horizontal, style.gutter).padding(.vertical, 12)
-            }.scrollDismissesKeyboard(.interactively)
+                if let error { Text(error).workspaceFont(.footnote).foregroundStyle(style.errorText).accessibilityIdentifier("customProviderError") }
+                GlassButton(title: "Save Provider", symbol: "checkmark") { save() }
+                if existing {
+                    GlassActionRow(title: "Delete Provider", symbol: "trash", wrapsTitle: true) { showDelete = true }
+                        .foregroundStyle(style.errorText)
+                }
+            }
+            .disabled(busy || !loaded)
         }
         .interactiveDismissDisabled(busy)
         .task { load() }
@@ -89,8 +87,8 @@ struct CustomProviderEditor: View {
             GlassSelector(title: "API Protocol", selection: $draft.apiProtocol,
                           options: CustomProtocol.allCases.map { GlassChoice(id: $0, label: Text($0.title)) })
             GlassToggle(title: "Enabled", isOn: $draft.enabled)
-            GlassActionRow(title: "Test Connection", symbol: "checkmark.shield") { runTest(generation: false) }
-            GlassActionRow(title: "Test Default Model", symbol: "bolt") { confirmTest = true }
+            GlassActionRow(title: "Test Connection", symbol: "checkmark.shield", wrapsTitle: true) { runTest(generation: false) }
+            GlassActionRow(title: "Test Default Model", symbol: "bolt", wrapsTitle: true) { confirmTest = true }
                 .disabled(draft.defaultModel.isEmpty)
             if busy { ProgressView("Testing provider") }
             else if let result = currentTest {
@@ -107,7 +105,7 @@ struct CustomProviderEditor: View {
             field("Model ID", symbol: "tag") {
                 TextField("Model ID", text: $newModel).textInputAutocapitalization(.never).autocorrectionDisabled()
             }
-            GlassActionRow(title: "Add Model", symbol: "plus") { addModel() }
+            GlassActionRow(title: "Add Model", symbol: "plus", wrapsTitle: true) { addModel() }
                 .disabled(newModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             if !draft.models.isEmpty {
                 GlassSelector(title: "Default model", selection: $draft.defaultModel, options: draft.models.map {
@@ -119,7 +117,8 @@ struct CustomProviderEditor: View {
                     GlassDivider()
                     HStack {
                         Text(entry.id).workspaceFont(.subheadline).textSelection(.enabled)
-                        Spacer()
+                            .lineLimit(3).truncationMode(.middle)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         GlassIconButton(symbol: "trash", label: "Remove model") { removeModel(entry.id) }
                     }
                     GlassToggle(title: "Supports images", isOn: $entry.vision)
@@ -136,9 +135,9 @@ struct CustomProviderEditor: View {
                     TextField("Header name", text: $header.name).textInputAutocapitalization(.never).autocorrectionDisabled()
                 }
                 field("Header value", symbol: "lock") { SecureField("Header value", text: $header.value) }
-                GlassActionRow(title: "Remove Header", symbol: "minus.circle") { headers.removeAll { $0.id == header.id } }
+                GlassActionRow(title: "Remove Header", symbol: "minus.circle", wrapsTitle: true) { headers.removeAll { $0.id == header.id } }
             }
-            GlassActionRow(title: "Add Header", symbol: "plus") { headers.append(Header()) }
+            GlassActionRow(title: "Add Header", symbol: "plus", wrapsTitle: true) { headers.append(Header()) }
             Text("Optional JSON request parameters").workspaceFont(.caption, weight: .medium)
             TextEditor(text: $draft.parameters).frame(minHeight: 88).scrollContentBackground(.hidden)
                 .workspaceFont(.body, design: .monospaced).autocorrectionDisabled().textInputAutocapitalization(.never)

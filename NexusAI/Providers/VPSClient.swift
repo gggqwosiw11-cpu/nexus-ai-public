@@ -32,16 +32,25 @@ struct VPSConnection: Codable {
     }
 }
 
-enum VPSFailure: LocalizedError {
+enum VPSFailure: LocalizedError, Equatable {
     case setup, unauthorized, offline, login, changed, interrupted, invalid
+    case jobMissing, invalidAttachment, uploadTooLarge, rejected(Int), temporarilyUnavailable
+
+    var isResumable: Bool { self == .offline || self == .temporarilyUnavailable || self == .interrupted }
+
     var errorDescription: String? {
         switch self {
         case .setup: return "Configure the VPS connection first."
         case .unauthorized: return "Check your VPS connection file."
-        case .offline: return "VPS connection failed. Check HTTPS, the certificate and the port."
+        case .offline: return "Could not connect to your VPS. Check your internet connection and VPS settings."
+        case .temporarilyUnavailable: return "The VPS is temporarily unavailable. Try checking the task again."
+        case .invalidAttachment: return "The VPS could not use this attachment. Try another image or file."
+        case .uploadTooLarge: return "The VPS rejected the upload because it was too large. Try a smaller file or fewer attachments."
+        case .rejected(let status): return "The VPS rejected the request (HTTP \(status))."
+        case .jobMissing: return "No task was found on the VPS. Send the message again if needed."
         case .login: return "Sign in on the VPS browser or complete the site's verification."
         case .changed: return "The website did not confirm the response. Check the conversation on the VPS before retrying."
-        case .interrupted: return "Connection lost. Reopen this chat to check the existing task."
+        case .interrupted: return "Couldn't confirm the VPS task. Check the existing task before sending again."
         case .invalid: return "Invalid VPS response."
         }
     }
@@ -98,33 +107,58 @@ struct VPSDocument: Identifiable {
 struct VPSClient {
     let config: VPSConnection
     let transport: any ProviderTransport
+    private let sleep: @Sendable (Duration) async throws -> Void
+    private static let retryDelays: [Duration] = [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(12)]
 
-    init(_ config: VPSConnection, transport: (any ProviderTransport)? = nil) {
+    init(_ config: VPSConnection, transport: (any ProviderTransport)? = nil,
+         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
         self.config = config
+        self.sleep = sleep
         if let transport { self.transport = transport; return }
         let options = URLSessionConfiguration.ephemeral
         options.urlCredentialStorage = nil
         options.httpShouldSetCookies = false
         options.urlCache = nil
         options.timeoutIntervalForRequest = 30
+        options.timeoutIntervalForResource = 180
         let session = URLSession(configuration: options, delegate: VPSPin(config.fingerprint), delegateQueue: nil)
         self.transport = HTTPProviderTransport(session: session)
     }
 
     func call(_ path: String, method: String = "GET", body: JSONObject? = nil) async throws -> JSONObject {
         guard let base = config.baseURL else { throw VPSFailure.setup }
-        var request = URLRequest(url: base.appendingPathComponent("v1/" + path))
+        try Task.checkCancellation()
+        var request = URLRequest(url: base.appendingPathComponent("v1/" + path),
+                                 cachePolicy: .reloadIgnoringLocalCacheData,
+                                 timeoutInterval: method == "PUT" ? 90 : 20)
         request.httpMethod = method
+        request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         request.setValue("Bearer " + config.token, forHTTPHeaderField: "Authorization")
         if let body {
             request.httpBody = try JSONSerialization.data(withJSONObject: body)
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
         do { return try await transport.json(request) }
-        catch is CancellationError { throw CancellationError() }
-        catch ProviderError.unauthorized { throw VPSFailure.unauthorized }
-        catch ProviderError.rejected(404) { throw VPSFailure.changed }
-        catch { throw VPSFailure.offline }
+        catch is CancellationError {
+            // URLSession can also cancel a request after a TLS challenge is refused.
+            // That must not be interpreted by the workspace as the user pressing Stop.
+            if Task.isCancelled { throw CancellationError() }
+            throw VPSFailure.offline
+        }
+        catch let error as ProviderError {
+            switch error {
+            case .disconnected, .interrupted: throw VPSFailure.offline
+            case .rateLimited, .unavailable: throw VPSFailure.temporarilyUnavailable
+            case .unauthorized: throw VPSFailure.unauthorized
+            case .invalidImage, .incompatibleImages: throw VPSFailure.invalidAttachment
+            case .imageTooLarge, .rejected(413): throw VPSFailure.uploadTooLarge
+            case .rejected(404) where path.hasPrefix("jobs/"): throw VPSFailure.jobMissing
+            case .rejected(let status): throw VPSFailure.rejected(status)
+            default: throw VPSFailure.invalid
+            }
+        }
+        catch is URLError { throw VPSFailure.offline }
+        catch { throw VPSFailure.invalid }
     }
 
     func run(id: UUID, conversation: Conversation, turn: ChatRequest.Turn?,
@@ -133,18 +167,18 @@ struct VPSClient {
         let path = "jobs/" + id.uuidString
         var state: JSONObject
         if let turn {
-            guard documents.isEmpty || (conversation.provider == .openAI && VPSDocument.fits(documents, images: turn.images)) else { throw VPSFailure.invalid }
+            guard documents.isEmpty || conversation.provider == .openAI else { throw VPSFailure.invalidAttachment }
+            guard VPSDocument.fits(documents, images: turn.images) else { throw VPSFailure.uploadTooLarge }
             var body: JSONObject = ["service": conversation.provider.rawValue,
                                     "thread": conversation.id.uuidString, "text": turn.text,
                                     "images": turn.images.map { $0.base64EncodedString() }]
             if !documents.isEmpty {
                 body["files"] = documents.map { ["name": $0.name, "data": $0.data.base64EncodedString()] }
             }
-            state = try await call(path, method: "PUT", body: body)
+            state = try await submit(path, body: body, canReplay: true)
         } else {
-            state = try await call(path)
+            state = try await status(path)
         }
-        var retries = 0
         while true {
             try Task.checkCancellation()
             let text = state["text"] as? String ?? ""
@@ -168,11 +202,46 @@ struct VPSClient {
             case "running", "queued": break
             default: throw VPSFailure.invalid
             }
-            try await Task.sleep(for: .seconds(retries == 0 ? 1 : 4))
-            do { state = try await call(path); retries = 0 }
-            catch VPSFailure.offline {
+            try await sleep(.seconds(1))
+            state = try await status(path)
+        }
+    }
+
+    private static let jobStates: Set<String> = ["done", "login", "failed", "cancelled", "running", "queued"]
+
+    private func submit(_ path: String, body: JSONObject, canReplay: Bool) async throws -> JSONObject {
+        var mayReplay = false
+        do {
+            let submitted = try await call(path, method: "PUT", body: body)
+            if let state = submitted["status"] as? String, Self.jobStates.contains(state) { return submitted }
+        } catch let failure as VPSFailure where failure == .offline || failure == .temporarilyUnavailable ||
+                                                   failure == .invalid || failure == .rejected(409) {
+            mayReplay = failure == .offline || failure == .temporarilyUnavailable
+        }
+        do {
+            // Recover a response lost after the VPS already accepted the job, without re-sending.
+            return try await status(path, reconcilingUpload: true)
+        } catch VPSFailure.jobMissing where canReplay && mayReplay {
+            // nexus-chat-v1 deduplicates by job ID and request digest. A different body
+            // cannot overwrite this job. An in-flight submit allows exactly one replay;
+            // reopening the chat has no upload body and always uses GET only.
+            return try await submit(path, body: body, canReplay: false)
+        }
+    }
+
+    private func status(_ path: String, reconcilingUpload: Bool = false) async throws -> JSONObject {
+        var retries = 0
+        var waitingForRegistration = reconcilingUpload
+        while true {
+            do {
+                return try await call(path)
+            } catch VPSFailure.jobMissing where waitingForRegistration {
+                waitingForRegistration = false
+                try await sleep(.seconds(2)) // Grant a delayed registration one extra read.
+            } catch let failure as VPSFailure where failure.isResumable {
+                guard retries < Self.retryDelays.count else { throw VPSFailure.interrupted }
+                try await sleep(Self.retryDelays[retries])
                 retries += 1
-                if retries >= 5 { throw VPSFailure.interrupted }
             }
         }
     }

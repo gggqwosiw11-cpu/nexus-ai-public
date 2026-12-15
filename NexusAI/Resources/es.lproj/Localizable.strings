@@ -71,6 +71,8 @@
 "English" = "Inglés";
 "Haptics" = "Respuesta háptica";
 "Default provider" = "Proveedor predeterminado";
+"Automatic (VPS)" = "Automático (VPS)";
+"Connect Personal VPS before sending from this route." = "Conecta tu VPS personal antes de enviar mensajes por esta vía.";
 "Default model" = "Modelo predeterminado";
 "First available" = "Primero disponible";
 "Providers" = "Proveedores";

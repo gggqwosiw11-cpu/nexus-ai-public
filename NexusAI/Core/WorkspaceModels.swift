@@ -52,6 +52,11 @@ enum HybridRoute: Codable, Equatable {
     case vps
 }
 
+enum DefaultChatProvider: Hashable {
+    case native(ProviderID)
+    case chatGPTVPS
+}
+
 struct PendingHandoff: Codable, Equatable, Identifiable {
     var id = UUID()
     let destination: ExternalDestination
@@ -195,6 +200,11 @@ struct Preferences: Codable, Equatable {
     var interfaceScale: Int? = nil
     var customSystemPrompts: [SystemPromptPreset]? = nil
     var autoSendPhotos: Bool? = nil
+    // Keep API preferences when the separate Personal VPS route is selected.
+    var defaultHybridRoute: HybridRoute? = nil
+    var defaultChatProvider: DefaultChatProvider {
+        defaultHybridRoute == .vps ? .chatGPTVPS : .native(provider)
+    }
     var effectiveInterfaceScale: Int { InterfaceScale.normalized(interfaceScale ?? 100) }
 }
 

@@ -129,7 +129,7 @@ final class WorkspaceModel: ObservableObject {
             draftOpenAIBilling = previous.effectiveOpenAIBilling
             draftHybridRoute = previous.hybridRoute
         } else {
-            draftModel = modelID(for: draftProvider, preferred: draftModel)
+            applyNewChatDefaults()
             draftProject = projects.first { $0.id == preferences.lastDraftProject }?.id
         }
         do { (draft, images) = try repository.draft(for: activeConversation?.id ?? draftProject) }
@@ -245,11 +245,23 @@ final class WorkspaceModel: ObservableObject {
         catch { draft = ""; images = []; report(error) }
         draftSettings = nil
         draftProject = project
-        draftProvider = preferences.provider
-        draftHybridRoute = nil
-        draftOpenAIBilling = openAIBilling
-        draftModel = modelID(for: draftProvider, preferred: preferences.model)
+        applyNewChatDefaults()
         rememberConversation(nil)
+    }
+
+    private func applyNewChatDefaults() {
+        draftOpenAIBilling = openAIBilling
+        switch preferences.defaultChatProvider {
+        case .chatGPTVPS:
+            draftProvider = .openAI
+            draftModel = "auto"
+            draftHybridRoute = .vps
+            agentEnabled = false
+        case .native(let provider):
+            draftProvider = provider
+            draftModel = modelID(for: provider, preferred: preferences.model)
+            draftHybridRoute = nil
+        }
     }
 
     func open(_ conversation: Conversation) {
@@ -304,16 +316,38 @@ final class WorkspaceModel: ObservableObject {
     func updatePreferences(_ updated: Preferences) {
         do {
             try repository.save(updated)
-            if updated.provider != preferences.provider || updated.model != preferences.model ||
-                updated.openAIBilling != preferences.openAIBilling { generateFiles = false }
+            let changedNativeDefault = updated.provider != preferences.provider || updated.model != preferences.model ||
+                updated.openAIBilling != preferences.openAIBilling
+            if changedNativeDefault { generateFiles = false }
             preferences = updated
-            if activeConversation == nil {
+            if changedNativeDefault && activeConversation == nil {
                 if draftHybridRoute != nil { return }
                 draftProvider = updated.provider
                 draftOpenAIBilling = openAIBilling
                 draftModel = modelID(for: updated.provider, preferred: updated.model)
             }
         } catch { report(error) }
+    }
+
+    func setDefaultChatProvider(_ choice: DefaultChatProvider) {
+        guard choice != preferences.defaultChatProvider else { return }
+        var updated = preferences
+        switch choice {
+        case .chatGPTVPS:
+            updated.defaultHybridRoute = .vps
+        case .native(let provider):
+            updated.defaultHybridRoute = nil
+            if updated.provider != provider { updated.model = "" }
+            updated.provider = provider
+        }
+        // A default is for the next new chat, not a change to the conversation or draft on screen.
+        saveChatPreferences(updated)
+    }
+
+    func setDefaultChatModel(_ id: String) {
+        var updated = preferences
+        updated.model = id
+        saveChatPreferences(updated)
     }
 
     func toggleFavorite(_ key: String) {
@@ -976,9 +1010,15 @@ extension WorkspaceModel {
         } catch { report(error) }
     }
 
-    func resumeVPS() {
-        guard generation == nil, usesVPS, let chat = activeConversation, var last = messages.last,
-              last.role == .assistant, last.hybridRoute == .vps, last.status == .interrupted,
+    func canResumeVPS(_ id: UUID) -> Bool {
+        guard generation == nil, activeConversation != nil, vpsConfigured,
+              let last = messages.last, last.id == id else { return false }
+        return last.role == .assistant && last.hybridRoute == .vps && last.status == .interrupted
+    }
+
+    func resumeVPS(messageID: UUID? = nil) {
+        guard let chat = activeConversation, var last = messages.last,
+              messageID == nil || messageID == last.id, canResumeVPS(last.id),
               let config = try? VPSConnection.load() else { return }
         last.status = .generating
         last.generationError = nil
@@ -1011,9 +1051,11 @@ extension WorkspaceModel {
                 result.status = .stopped
                 Task { _ = try? await client.call("jobs/" + assistant.id.uuidString, method: "DELETE") }
             } catch {
-                let resumable = (error as? VPSFailure) == .offline || (error as? VPSFailure) == .interrupted
+                let resumable = (error as? VPSFailure)?.isResumable == true
                 result.status = resumable ? .interrupted : .failed
-                result.generationError = resumable ? VPSFailure.interrupted.localizedDescription : error.localizedDescription
+                result.generationError = resumable
+                    ? "The connection was interrupted. Check the existing task without sending the message again."
+                    : error.localizedDescription
             }
             await finishReply(result, media: media, in: chat.id)
         }

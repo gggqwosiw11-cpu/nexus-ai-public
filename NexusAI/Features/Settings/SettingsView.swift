@@ -32,23 +32,14 @@ struct SettingsView: View {
     @State private var storageBytes: Int64?
 
     var body: some View {
-        GlassSheet(title: Text("Settings")) {
-            ScrollView {
-                VStack(spacing: 21) {
-                    appearanceSection
-                    generalSection
-                    providerSection
-                    vpsSection
-                    GlassSection(title: "Chat defaults") { GenerationControls(settings: binding(\.chat)) }
-                    storageSection
-                    aboutSection
-                }
-                .padding(.horizontal, style.gutter)
-                .padding(.top, 9)
-                .padding(.bottom, 25)
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .accessibilityIdentifier("settingsContent")
+        GlassSettingsPage(title: Text("Settings"), scrollID: "settingsContent") {
+            appearanceSection
+            generalSection
+            providerSection
+            vpsSection
+            GlassSection(title: "Chat defaults") { GenerationControls(settings: binding(\.chat)) }
+            storageSection
+            aboutSection
         }
         .sheet(item: $provider) { ProviderSettingsView(provider: $0, model: model) }
         .sheet(item: $custom) { CustomProviderEditor(model: model, original: $0) }
@@ -95,11 +86,20 @@ struct SettingsView: View {
             GlassDivider()
             GlassToggle(title: "Haptics", isOn: binding(\.haptics)).workspaceFont(.subheadline)
             GlassDivider()
-            GlassSelector(title: "Default provider", selection: defaultProvider, options: ProviderID.allCases.map {
-                GlassChoice(id: $0, label: Text($0.name))
-            })
+            GlassSelector(title: "Default provider", selection: defaultProvider, options: defaultProviderChoices)
+                .accessibilityIdentifier("defaultChatProvider")
             GlassDivider()
-            GlassSelector(title: "Default model", selection: binding(\.model), options: modelChoices)
+            if model.preferences.defaultChatProvider == .chatGPTVPS {
+                detail("Default model", value: String(localized: "Automatic (VPS)"))
+                if !model.vpsConfigured {
+                    Text("Connect Personal VPS before sending from this route.")
+                        .workspaceFont(.caption)
+                        .foregroundStyle(style.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else {
+                GlassSelector(title: "Default model", selection: defaultModel, options: modelChoices)
+            }
         }
     }
 
@@ -138,7 +138,7 @@ struct SettingsView: View {
                     }.buttonStyle(GlassPress())
                     GlassDivider()
                 }
-                GlassActionRow(title: "Add Custom Provider", symbol: "plus") { custom = CustomProvider() }
+                GlassActionRow(title: "Add Custom Provider", symbol: "plus", wrapsTitle: true) { custom = CustomProvider() }
             }
             Text("API usage is billed separately by each provider.")
                 .workspaceFont(.caption).foregroundStyle(style.secondary).padding(.leading, 5)
@@ -151,7 +151,7 @@ struct SettingsView: View {
                 .workspaceFont(.subheadline)
                 .foregroundStyle(style.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            GlassActionRow(title: model.vpsConfigured ? "VPS connection" : "Set up VPS", symbol: "server.rack") {
+            GlassActionRow(title: model.vpsConfigured ? "VPS connection" : "Set up VPS", symbol: "server.rack", wrapsTitle: true) {
                 showVPSSettings = true
             }
             .accessibilityIdentifier("openVPSSettings")
@@ -172,14 +172,14 @@ struct SettingsView: View {
             GlassDivider()
             detail("Storage usage", value: storageBytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—")
             GlassDivider()
-            GlassActionRow(title: "Export workspace", symbol: "square.and.arrow.up") {
+            GlassActionRow(title: "Export workspace", symbol: "square.and.arrow.up", wrapsTitle: true) {
                 do { document = BackupDocument(data: try model.repository.export()); exporting = true }
                 catch { model.report(error) }
             }
             GlassDivider()
-            GlassActionRow(title: "Import workspace", symbol: "square.and.arrow.down") { importing = true }
+            GlassActionRow(title: "Import workspace", symbol: "square.and.arrow.down", wrapsTitle: true) { importing = true }
             GlassDivider()
-            GlassActionRow(title: "Clear history", symbol: "trash", destructive: true) { clearHistory = true }
+            GlassActionRow(title: "Clear history", symbol: "trash", destructive: true, wrapsTitle: true) { clearHistory = true }
                 .disabled(model.activeGeneration != nil)
         }
     }
@@ -190,22 +190,18 @@ struct SettingsView: View {
             GlassDivider()
             detail("Build", value: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1")
             GlassDivider()
-            GlassActionRow(title: "Credits and licenses", symbol: "doc.text") { showLicenses = true }
+            GlassActionRow(title: "Credits and licenses", symbol: "doc.text", wrapsTitle: true) { showLicenses = true }
         }
     }
 
     private var licensesSheet: some View {
-        GlassSheet(title: Text("Credits and licenses")) {
-            ScrollView {
-                GlassCard {
-                    VStack(alignment: .leading, spacing: 16) {
-                        Text("Nexus AI").workspaceFont(.headline)
-                        Text("Workspace references: Google Antigravity and OpenCode.")
-                        Text(licenseText).textSelection(.enabled).workspaceFont(.footnote)
-                    }
-                    .padding(.vertical, 12)
+        GlassSettingsPage(title: Text("Credits and licenses"), scrollID: "licensesSettingsContent") {
+            GlassCard {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("Nexus AI").workspaceFont(.headline)
+                    Text("Workspace references: Google Antigravity and OpenCode.")
+                    Text(licenseText).textSelection(.enabled).workspaceFont(.footnote)
                 }
-                .padding(.horizontal, style.gutter)
                 .padding(.vertical, 12)
             }
         }
@@ -217,13 +213,17 @@ struct SettingsView: View {
         return content
     }
 
-    private var defaultProvider: Binding<ProviderID> {
-        Binding(get: { model.preferences.provider }, set: { provider in
-            var updated = model.preferences
-            updated.provider = provider
-            updated.model = model.catalog(for: provider).first?.id ?? ""
-            model.updatePreferences(updated)
-        })
+    private var defaultProviderChoices: [GlassChoice<DefaultChatProvider>] {
+        ProviderID.allCases.map { GlassChoice(id: .native($0), label: Text($0.name)) }
+            + [GlassChoice(id: .chatGPTVPS, label: Text("ChatGPT · VPS"))]
+    }
+
+    private var defaultProvider: Binding<DefaultChatProvider> {
+        Binding(get: { model.preferences.defaultChatProvider }, set: model.setDefaultChatProvider)
+    }
+
+    private var defaultModel: Binding<String> {
+        Binding(get: { model.preferences.model }, set: model.setDefaultChatModel)
     }
 
     private var modelChoices: [GlassChoice<String>] {
@@ -274,16 +274,9 @@ private struct ProviderSettingsView: View {
     @State private var remove = false
 
     var body: some View {
-        GlassSheet(title: Text(provider.name)) {
-            ScrollView {
-                VStack(spacing: 21) {
-                    connectionSection
-                    modelsSection
-                }
-                .padding(.horizontal, style.gutter)
-                .padding(.vertical, 12)
-            }
-            .scrollDismissesKeyboard(.interactively)
+        GlassSettingsPage(title: Text(provider.name), scrollID: "providerSettingsContent") {
+            connectionSection
+            modelsSection
         }
         .confirmationDialog("Remove this API key?", isPresented: $remove, titleVisibility: .visible) {
             Button("Disconnect", role: .destructive) { model.removeCredential(provider) }
@@ -326,12 +319,12 @@ private struct ProviderSettingsView: View {
             .disabled(model.checkingProviders.contains(provider) || key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             if model.connectedKeys.contains(provider) {
                 GlassDivider()
-                GlassActionRow(title: "Test connection and refresh models", symbol: "arrow.clockwise") {
+                GlassActionRow(title: "Test connection and refresh models", symbol: "arrow.clockwise", wrapsTitle: true) {
                     Task { await model.connect(provider) }
                 }
                 .disabled(model.checkingProviders.contains(provider))
                 GlassDivider()
-                GlassActionRow(title: "Disconnect", symbol: "trash", destructive: true) { remove = true }
+                GlassActionRow(title: "Disconnect", symbol: "trash", destructive: true, wrapsTitle: true) { remove = true }
                     .disabled(model.checkingProviders.contains(provider))
             }
         }

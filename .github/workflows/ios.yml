@@ -2,7 +2,7 @@ name: iOS
 on:
   workflow_dispatch:
   push:
-    branches: [codex/nexus-personal-vps-build20-fix, codex/nexus-vps-documents, codex/nexus-ui-file-fixes, codex/nexus-media-polish]
+    branches: [codex/nexus-personal-vps-build20-fix, codex/nexus-vps-documents, codex/nexus-ui-file-fixes, codex/nexus-media-polish, codex/nexus-vps-recovery]
 permissions:
   contents: read
 jobs:
@@ -51,6 +51,7 @@ jobs:
                  -only-testing:NexusAIUITests/MediaPolishUITests
                  -only-testing:NexusAIUITests/ChatReadabilityUITests
                  -only-testing:NexusAIUITests/ResponsiveAuditUITests/testLargestTextKeepsWorkspaceAndSettingsNavigationReachable
+                 -only-testing:NexusAIUITests/ResponsiveAuditUITests/testSettingsNavigationDoesNotOverlapFormsAtMaximumScale
                  -only-testing:NexusAIUITests/WorkspaceUITests/testLargestTextKeepsComposerControlsReachable
                  -only-testing:NexusAIUITests/WorkspaceUITests/testLongWorkspaceHistoryScrollsWithFixedControls)
           if [[ "${{ matrix.phone }}" == standard ]]; then
