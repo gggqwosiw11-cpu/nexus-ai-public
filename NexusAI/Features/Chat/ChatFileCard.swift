@@ -56,7 +56,7 @@ struct ChatFileCard: View {
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(GlassPress())
+                .buttonStyle(.plain)
                 .accessibilityLabel("Remove file")
                 .accessibilityValue(Text(name))
             }

@@ -30,11 +30,20 @@ final class MediaPolishUITests: XCTestCase {
         let staged = elements["composerFileCard"].firstMatch
         XCTAssertTrue(staged.waitForExistence(timeout: 10))
         let remove = app.buttons.matching(NSPredicate(format: "label == %@", "Remove file"))
-        // The second remove control can be outside the horizontal viewport.
-        XCTAssertEqual(remove.firstMatch.value as? String, "Discard.md")
-        XCTAssertGreaterThanOrEqual(remove.firstMatch.frame.width, 43.99)
-        XCTAssertGreaterThanOrEqual(remove.firstMatch.frame.height, 43.99)
-        remove.firstMatch.tap()
+        // Target the specific file by its accessibility value. The second
+        // remove control can start outside the horizontal viewport.
+        let discard = remove.matching(NSPredicate(format: "value == %@", "Discard.md")).firstMatch
+        guard discard.waitForExistence(timeout: 6), discard.isHittable else {
+            return XCTFail("The first file's remove button is not reachable")
+        }
+        XCTAssertGreaterThanOrEqual(discard.frame.width, 43.99)
+        XCTAssertGreaterThanOrEqual(discard.frame.height, 43.99)
+        discard.tap()
+        let removed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: discard)
+        guard XCTWaiter.wait(for: [removed], timeout: 5) == .completed else {
+            capture("file-remove-button-did-not-clear-draft", in: app)
+            return XCTFail("One tap on Remove file must remove Discard.md")
+        }
         XCTAssertEqual(remove.count, 1)
         XCTAssertTrue(remove.firstMatch.isHittable)
         XCTAssertTrue((remove.firstMatch.value as? String)?.hasSuffix("revision-03.csv") == true)
