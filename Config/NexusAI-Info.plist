@@ -13,6 +13,8 @@
     </dict>
     <key>NSPhotoLibraryUsageDescription</key>
     <string>Browse and select photos to attach to your Nexus AI messages.</string>
+    <key>NSPhotoLibraryAddUsageDescription</key>
+    <string>Save an image from a Nexus AI conversation to Photos.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Record speech to dictate a message.</string>
     <key>NSSpeechRecognitionUsageDescription</key>

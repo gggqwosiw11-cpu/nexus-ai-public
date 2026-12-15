@@ -33,6 +33,7 @@ struct ComposerTextFile: Identifiable {
     let id = UUID()
     let name: String
     let text: String
+    var bytes: Int? = nil
     var prompt: String { "[File: \(name)]\n\(text)" }
 }
 
@@ -61,6 +62,6 @@ extension MessageFilePreparation {
         // iOS providers don't always supply an accurate extension. Verify actual image bytes.
         if ext != "pdf", let image = try? ImagePreparation.prepare(bytes, name: name) { return .image(image) }
         if sendOriginal { throw FileError.unsupported }
-        return .text(ComposerTextFile(name: name, text: try text(bytes, filename: name)))
+        return .text(ComposerTextFile(name: name, text: try text(bytes, filename: name), bytes: bytes.count))
     }
 }

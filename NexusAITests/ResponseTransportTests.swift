@@ -48,6 +48,17 @@ final class ResponseTransportTests: XCTestCase {
     }
 
     @MainActor
+    func testBinaryDownloadBoundsActualReceivedBytesEvenWithoutContentLength() async throws {
+        let adapter = transport(PlanDiagnostics())
+        let content = try await adapter.binary(request("json"), maximumBytes: 1024)
+        XCTAssertEqual(try decode(content)["status"] as? String, "completed")
+        do {
+            _ = try await adapter.binary(request("json"), maximumBytes: 5)
+            XCTFail("Read beyond the media download limit")
+        } catch { XCTAssertEqual(error as? ProviderError, .mediaTooLarge) }
+    }
+
+    @MainActor
     func testValidPrefixWithNoTerminalRemainsInterrupted() async throws {
         var frames = 0
         do {

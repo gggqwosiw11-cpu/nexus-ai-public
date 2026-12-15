@@ -23,10 +23,18 @@ final class ResponsiveAuditUITests: XCTestCase {
         let content = app.scrollViews["settingsContent"]
         XCTAssertTrue(content.waitForExistence(timeout: 8))
         XCTAssertTrue(content.sliders["interfaceScaleSlider"].exists)
+        let appearance = app.buttons["Appearance"]
+        XCTAssertTrue(appearance.isHittable)
+        XCTAssertFalse((appearance.value as? String ?? "").isEmpty)
+        XCTAssertGreaterThanOrEqual(appearance.frame.minX, content.frame.minX - 1)
+        XCTAssertLessThanOrEqual(appearance.frame.maxX, content.frame.maxX + 1)
         screenshot("30-settings-large-text", app)
         let provider = app.buttons["provider-openAI"]
-        for _ in 0..<7 where !provider.isHittable { content.swipeUp() }
+        for _ in 0..<10 where !provider.isHittable { content.swipeUp(velocity: .slow) }
         XCTAssertTrue(provider.isHittable)
+        XCTAssertGreaterThanOrEqual(provider.frame.minX, content.frame.minX - 1)
+        XCTAssertLessThanOrEqual(provider.frame.maxX, content.frame.maxX + 1)
+        screenshot("settings-provider-status-large-text", app)
         provider.tap()
         XCTAssertTrue(app.buttons["Done"].waitForExistence(timeout: 6))
         screenshot("31-provider-large-text", app)

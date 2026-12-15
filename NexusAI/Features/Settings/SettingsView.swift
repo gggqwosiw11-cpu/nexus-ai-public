@@ -110,11 +110,10 @@ struct SettingsView: View {
                     Button { provider = choice } label: {
                         HStack(spacing: 12) {
                             ProviderBadge(provider: choice)
-                            Text(choice.name).workspaceFont(.subheadline, weight: .semibold)
-                                .compactControlLabel().layoutPriority(1)
-                            Spacer(minLength: 4)
-                            providerStatus(choice).workspaceFont(.caption).foregroundStyle(style.secondary)
-                                .compactControlLabel()
+                            GlassValueLabel(
+                                title: Text(choice.name).workspaceFont(.subheadline, weight: .semibold),
+                                value: providerStatus(choice).workspaceFont(.caption).foregroundStyle(style.secondary)
+                            )
                             Image(systemName: "chevron.right").workspaceFont(.caption2, weight: .semibold)
                                 .foregroundStyle(style.secondary).accessibilityHidden(true)
                         }
@@ -130,12 +129,11 @@ struct SettingsView: View {
                     Button { custom = value } label: {
                         HStack {
                             Image(systemName: "server.rack").accessibilityHidden(true)
-                            Text(value.name).workspaceFont(.subheadline, weight: .semibold)
-                                .compactControlLabel().layoutPriority(1)
-                            Spacer(minLength: 4)
-                            customStatus(value).workspaceFont(.caption).foregroundStyle(style.secondary)
-                                .compactControlLabel()
-                             Image(systemName: "chevron.right").workspaceFont(.caption2).accessibilityHidden(true)
+                            GlassValueLabel(
+                                title: Text(value.name).workspaceFont(.subheadline, weight: .semibold),
+                                value: customStatus(value).workspaceFont(.caption).foregroundStyle(style.secondary)
+                            )
+                            Image(systemName: "chevron.right").workspaceFont(.caption2).accessibilityHidden(true)
                         }.frame(minHeight: 52).contentShape(Rectangle())
                     }.buttonStyle(GlassPress())
                     GlassDivider()
@@ -247,14 +245,10 @@ struct SettingsView: View {
     }
 
     private func detail(_ title: LocalizedStringKey, value: String) -> some View {
-        HStack {
-            Text(title).compactControlLabel().layoutPriority(1)
-            Spacer(minLength: 6)
-            Text(value).foregroundStyle(style.secondary).compactControlLabel()
-        }
-        .workspaceFont(.subheadline)
-        .frame(minHeight: style.control)
-        .accessibilityElement(children: .combine)
+        GlassValueLabel(title: Text(title), value: Text(value).foregroundStyle(style.secondary))
+            .workspaceFont(.subheadline)
+            .frame(minHeight: style.control)
+            .accessibilityElement(children: .combine)
     }
 
     private func providerStatus(_ provider: ProviderID) -> Text {

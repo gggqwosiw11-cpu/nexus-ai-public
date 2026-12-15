@@ -23,6 +23,7 @@ struct AIModel: Codable, Equatable, Identifiable {
     var tools = false
     var contextLimit: Int? = nil
     var outputLimit: Int? = nil
+    var codeExecution: Bool? = nil
 }
 
 enum Role: String, Codable { case system, user, assistant }
@@ -61,7 +62,19 @@ struct Attachment: Codable, Identifiable, Equatable {
     var id = UUID()
     let name: String
     let bytes: Int
-    var filename: String { id.uuidString + ".jpg" }
+    // Legacy user photos are always JPEG, regardless of the picked name.
+    var mimeType: String? = nil
+    var isImage: Bool { mimeType?.hasPrefix("image/") ?? true }
+    var filename: String {
+        let ext = mimeType == nil ? "jpg" : (name as NSString).pathExtension.lowercased()
+        return id.uuidString + "." + ext
+    }
+}
+
+struct SentFile: Codable, Identifiable, Equatable {
+    let id: UUID
+    let name: String
+    let bytes: Int?
 }
 
 struct StagedImage: Identifiable {
@@ -85,6 +98,14 @@ struct Message: Codable, Identifiable, Equatable {
     var openAIBilling: OpenAIBilling? = nil
     var hybridRoute: HybridRoute? = nil
     var providerName: String? = nil
+    var sentFiles: [SentFile]? = nil
+    var displayPrompt: String? = nil
+
+    // Keep extracted text available as model context, not as a second visible copy.
+    var displayText: String {
+        guard role == .user, sentFiles?.isEmpty == false, let displayPrompt else { return text }
+        return displayPrompt
+    }
 }
 
 struct GenerationSettings: Codable, Equatable {
@@ -184,12 +205,33 @@ struct ChatRequest {
     let instructions: String
     let turns: [Turn]
     let maximumOutput: Int
+    var generateFiles = false
 }
 
 enum GenerationEvent: Equatable {
     case text(String)
+    case media(GeneratedMedia)
     case metadata(String, String)
     case completed
+}
+
+// Only commit complete output. A failed, cancelled or resumed stream cannot leave partial files.
+struct ReplyMedia {
+    private(set) var items: [GeneratedMedia] = []
+    private(set) var exceedsLimit = false
+    private var bytes = 0
+
+    mutating func append(_ item: GeneratedMedia) {
+        guard !exceedsLimit else { return }
+        guard items.count < GeneratedMedia.maximumCount,
+              item.data.count <= GeneratedMedia.maximumTotalBytes - bytes else {
+            exceedsLimit = true
+            items.removeAll()
+            return
+        }
+        items.append(item)
+        bytes += item.data.count
+    }
 }
 
 struct WorkspaceArchive: Codable {

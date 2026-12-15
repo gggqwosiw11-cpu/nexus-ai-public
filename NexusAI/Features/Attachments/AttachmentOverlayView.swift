@@ -4,6 +4,8 @@ import UIKit
 
 struct AttachmentOverlayView: View {
     let limit: Int
+    let canGenerateFiles: Bool
+    let generateFiles: Bool
     let close: () -> Void
     let open: (AttachmentSource) -> Void
     let finished: ([StagedImage]) -> Void
@@ -20,7 +22,7 @@ struct AttachmentOverlayView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let width = min(geometry.size.width - 6, 540)
+            let width = min(geometry.size.width, 540)
             let padding: CGFloat = width < 360 ? 14 : 18
             let thumbnailWidth = max(1, (width - 2 * padding - 24) / 4)
             ZStack(alignment: .bottom) {
@@ -28,20 +30,14 @@ struct AttachmentOverlayView: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel("Dismiss attachment panel")
                     .accessibilityHidden(true)
-                GlassPanel(material: .clear, radius: 34) {
-                    ViewThatFits(in: .vertical) {
-                        panel(thumbnailWidth).fixedSize(horizontal: false, vertical: true)
-                        ScrollView { panel(thumbnailWidth) }.scrollIndicators(.hidden)
-                    }
-                    .padding(.horizontal, padding)
-                    .padding(.bottom, 20)
+                ViewThatFits(in: .vertical) {
+                    panel(thumbnailWidth).fixedSize(horizontal: false, vertical: true)
+                    ScrollView { panel(thumbnailWidth) }
                 }
-                .background {
-                    Color.clear.contentShape(GlassContour(radius: 34)).onTapGesture {}
-                }
+                .padding(.horizontal, padding)
+                .padding(.bottom, style.metric(8))
                 .frame(width: width)
-                .frame(maxHeight: geometry.size.height, alignment: .bottom)
-                .padding(.bottom, 4)
+                .background { sheetBackground }
                 .accessibilityElement(children: .contain)
                 .accessibilityAddTraits(.isModal)
                 .accessibilityIdentifier("attachmentPanel")
@@ -53,6 +49,18 @@ struct AttachmentOverlayView: View {
         .task { library.reload() }
         .onChange(of: scenePhase) { if $0 == .active { library.reload() } }
         .onDisappear { work?.cancel() }
+    }
+
+    private var sheetBackground: some View {
+        let radius: CGFloat = 34
+        // Extend only the material. The lower corners sit beyond the screen
+        // even on phones without a home indicator. Controls stay in safe bounds.
+        return GlassPanel(material: .clear, radius: radius) {
+            Color.clear.contentShape(GlassContour(radius: radius)).onTapGesture {}
+        }
+        .padding(.bottom, -radius)
+        .ignoresSafeArea(.container, edges: .bottom)
+        .accessibilityHidden(true)
     }
 
     private func panel(_ side: CGFloat) -> some View {
@@ -69,11 +77,17 @@ struct AttachmentOverlayView: View {
             })
 
             recentPhotos(side)
-                .padding(.bottom, 18)
-            VStack(spacing: 10) {
-                row("Сделать фото", symbol: "camera", identifier: "attachmentCamera") { open(.camera) }
-                row("Открыть галерею", symbol: "photo.on.rectangle", identifier: "attachmentGallery") { open(.photos) }
-                row("Добавить файл", symbol: "folder", identifier: "attachmentFiles") { open(.files) }
+                .padding(.bottom, 12)
+            VStack(spacing: 12) {
+                row("Take Photo", symbol: "camera", identifier: "attachmentCamera") { open(.camera) }
+                    .disabled(limit <= 0)
+                row("Open Gallery", symbol: "photo.on.rectangle", identifier: "attachmentGallery") { open(.photos) }
+                    .disabled(limit <= 0)
+                if canGenerateFiles {
+                    row(generateFiles ? "Turn off file creation" : "Create files", symbol: "doc.badge.plus",
+                        identifier: "attachmentCreateFiles") { open(.createFiles) }
+                }
+                row("Add File", symbol: "folder", identifier: "attachmentFiles") { open(.files) }
             }
             .disabled(work != nil)
             if let error {
@@ -92,7 +106,11 @@ struct AttachmentOverlayView: View {
     }
 
     @ViewBuilder private func recentPhotos(_ side: CGFloat) -> some View {
-        if library.status == .notDetermined {
+        if limit <= 0 {
+            Text("Remove a photo to add another.").workspaceFont(.footnote)
+                .foregroundStyle(style.secondary)
+                .frame(minHeight: 44)
+        } else if library.status == .notDetermined {
             if requestingAccess {
                 ProgressView().accessibilityLabel("Requesting photo access").frame(minHeight: 44)
             } else {
@@ -157,7 +175,9 @@ struct AttachmentOverlayView: View {
         Button(action: action) {
             HStack(spacing: 16) {
                 Image(systemName: symbol).font(.system(size: 22)).frame(width: 30).accessibilityHidden(true)
-                Text(title).workspaceFont(.body, weight: .medium).compactControlLabel()
+                Text(title).workspaceFont(.body, weight: .medium)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 18)

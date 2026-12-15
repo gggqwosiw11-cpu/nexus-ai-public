@@ -19,6 +19,7 @@ final class WorkspaceRepository {
     let directory: URL
     private let context: NSManagedObjectContext
     private let attachmentsDirectory: URL
+    private var pendingWrites: Set<URL> = []
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
     private var draftsDirectory: URL { directory.appendingPathComponent("Drafts", isDirectory: true) }
@@ -187,6 +188,39 @@ final class WorkspaceRepository {
         }
     }
 
+    func saveReply(_ message: Message, in conversationID: UUID, media: ReplyMedia) async throws -> Message {
+        guard !media.exceedsLimit else { throw WorkspaceError.fileTooLarge }
+        guard !media.items.isEmpty else {
+            try saveMessage(message, in: conversationID)
+            return message
+        }
+        guard message.role == .assistant, message.status == .complete else { throw WorkspaceError.missingRecord }
+        var saved = message
+        let files = media.items.map { item -> (url: URL, data: Data) in
+            let attachment = Attachment(name: item.name, bytes: item.data.count, mimeType: item.mimeType)
+            saved.attachments.append(attachment)
+            return (url(for: attachment), item.data)
+        }
+        // Startup cleanup and deletion of another conversation can run during disk I/O.
+        let urls = files.map { $0.url }
+        pendingWrites.formUnion(urls)
+        defer { pendingWrites.subtract(urls) }
+        do {
+            try Task.checkCancellation()
+            try await Task.detached(priority: .userInitiated) {
+                for file in files {
+                    try file.data.write(to: file.url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                }
+            }.value
+            try Task.checkCancellation()
+            try saveMessage(saved, in: conversationID)
+            return saved
+        } catch {
+            for url in urls { try? FileManager.default.removeItem(at: url) }
+            throw error
+        }
+    }
+
     func finishHandoff(_ id: UUID, in conversationID: UUID, response: Message?) throws {
         try transaction {
             guard let record = try find("Conversation", conversationID as NSUUID) else { throw WorkspaceError.missingRecord }
@@ -259,7 +293,7 @@ final class WorkspaceRepository {
         }
         var imageIDs = Set<UUID>()
         var threads = archive.threads
-        var files: [StagedImage] = []
+        var files: [(attachment: Attachment, data: Data)] = []
         for index in threads.indices {
             var conversation = threads[index].conversation
             conversation.id = UUID()
@@ -273,11 +307,24 @@ final class WorkspaceRepository {
                 var message = threads[index].messages[messageIndex]
                 message.id = UUID()
                 if message.status == .generating { message.status = .interrupted }
+                let isReply = message.role == .assistant
+                var media = ReplyMedia()
                 message.attachments = try message.attachments.map { attachment in
                     guard imageIDs.insert(attachment.id).inserted, let image = archive.images[attachment.id],
                           image.count == attachment.bytes else { throw WorkspaceError.invalidArchive }
+                    if let mime = attachment.mimeType {
+                        // Archives are untrusted: validate original output and always mint a fresh ID.
+                        guard isReply, let item = try? GeneratedMedia(name: attachment.name, mimeType: mime, data: image) else {
+                            throw WorkspaceError.invalidArchive
+                        }
+                        media.append(item)
+                        guard !media.exceedsLimit else { throw WorkspaceError.fileTooLarge }
+                        let restored = Attachment(name: item.name, bytes: item.data.count, mimeType: item.mimeType)
+                        files.append((restored, item.data))
+                        return restored
+                    }
                     let staged = try ImagePreparation.prepare(image, name: attachment.name)
-                    files.append(staged)
+                    files.append((staged.attachment, staged.data))
                     return staged.attachment
                 }
                 threads[index].messages[messageIndex] = message
@@ -322,7 +369,8 @@ final class WorkspaceRepository {
     private func writeMessage(_ message: Message, conversation: NSManagedObject) throws {
         let record = try write(message, entity: "Message", id: message.id as NSUUID)
         record.setValue(message.date, forKey: "date")
-        record.setValue(message.text, forKey: "text")
+        let filenames = (message.sentFiles ?? []).map(\.name) + message.attachments.map(\.name)
+        record.setValue(([message.text] + filenames).joined(separator: "\n"), forKey: "text")
         record.setValue(message.status.rawValue, forKey: "status")
         record.setValue(conversation, forKey: "conversation")
         for attachment in message.attachments {
@@ -346,7 +394,7 @@ final class WorkspaceRepository {
     }
 
     private func removeOrphans() throws {
-        try Self.removeOrphans(in: context, directory: attachmentsDirectory)
+        try Self.removeOrphans(in: context, directory: attachmentsDirectory, excluding: pendingWrites)
     }
 
     func cleanStartupOrphans() async throws {
@@ -361,7 +409,7 @@ final class WorkspaceRepository {
         }.value
         try Task.checkCancellation()
         // Check the main context again in case an attachment was saved while the scan ran.
-        for file in candidates {
+        for file in candidates where !pendingWrites.contains(file) {
             if let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent),
                try find("Attachment", id as NSUUID) != nil { continue }
             do { try FileManager.default.removeItem(at: file) }
@@ -369,24 +417,26 @@ final class WorkspaceRepository {
         }
     }
 
-    private nonisolated static func removeOrphans(in context: NSManagedObjectContext, directory: URL) throws {
-        for file in try orphanFiles(in: context, directory: directory) {
+    private nonisolated static func removeOrphans(in context: NSManagedObjectContext, directory: URL, excluding: Set<URL> = []) throws {
+        for file in try orphanFiles(in: context, directory: directory) where !excluding.contains(file) {
             try FileManager.default.removeItem(at: file)
         }
     }
 
     private nonisolated static func orphanFiles(in context: NSManagedObjectContext, directory: URL) throws -> [URL] {
         let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-            .filter { $0.pathExtension == "jpg" }
         guard !files.isEmpty else { return [] }
         let request = NSFetchRequest<NSDictionary>(entityName: "Attachment")
         request.resultType = .dictionaryResultType
         request.propertiesToFetch = ["id"]
         let live = try Set(context.fetch(request).map { record in
             guard let id = record["id"] as? UUID else { throw WorkspaceError.missingRecord }
-            return id.uuidString + ".jpg"
+            return id
         })
-        return files.filter { !live.contains($0.lastPathComponent) }
+        return files.filter { file in
+            guard let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent) else { return false }
+            return !live.contains(id)
+        }
     }
 
     private func all(_ entity: String) throws -> [NSManagedObject] {

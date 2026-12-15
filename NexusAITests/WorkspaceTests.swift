@@ -5,20 +5,21 @@ import UniformTypeIdentifiers
 
 final class WorkspaceTests: XCTestCase {
     @MainActor
-    func testNativePickerDelegateDeliversSelectedURLOnlyOnceAndHandlesCancel() throws {
+    func testNativePickerDelegateDeliversBatchOnlyOnceAndHandlesCancel() {
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.plainText], asCopy: true)
         let fixture = URL(fileURLWithPath: "/tmp/fixture.txt")
-        var selected: [URL?] = []
+        let second = URL(fileURLWithPath: "/tmp/second.pdf")
+        var selected: [[URL]] = []
         let handler = ComposerFilePicker.Coordinator { selected.append($0) }
-        handler.documentPicker(picker, didPickDocumentsAt: [fixture])
+        handler.documentPicker(picker, didPickDocumentsAt: [fixture, second])
         handler.documentPickerWasCancelled(picker)
         XCTAssertEqual(selected.count, 1)
-        XCTAssertEqual(selected.first ?? nil, fixture)
+        XCTAssertEqual(selected.first, [fixture, second])
 
         let cancel = ComposerFilePicker.Coordinator { selected.append($0) }
         cancel.documentPickerWasCancelled(picker)
         XCTAssertEqual(selected.count, 2)
-        XCTAssertNil(selected.last ?? nil)
+        XCTAssertEqual(selected.last, [])
     }
 
     @MainActor

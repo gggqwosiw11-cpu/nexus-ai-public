@@ -59,7 +59,7 @@ struct ModelSelector: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     GlassTextField(symbol: "magnifyingglass") {
-                        TextField("Search all models", text: $query)
+                        TextField("Search all models", text: $query, prompt: Text("Search all models").foregroundColor(style.secondary))
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
                     }
                     if query.isEmpty {

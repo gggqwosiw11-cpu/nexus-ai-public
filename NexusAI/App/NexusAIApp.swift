@@ -114,8 +114,10 @@ private struct WorkspaceRoot: View {
             ]
             var credentialStore: any CredentialStore = credentials
             #if DEBUG
-            if testing, ProcessInfo.processInfo.arguments.contains("--ui-testing-native-send") {
-                providers = [UITestProvider()]
+            let nativeTest = testing && ProcessInfo.processInfo.arguments.contains("--ui-testing-native-send")
+            let fileTest = nativeTest && ProcessInfo.processInfo.arguments.contains("--ui-testing-staged-files")
+            if nativeTest {
+                providers = [UITestProvider(fileTest: fileTest)]
                 credentialStore = UITestCredentials()
             }
             #endif
@@ -126,6 +128,11 @@ private struct WorkspaceRoot: View {
                                                planUsage: true, planDiagnostics: planDiagnostics),
                 planDiagnostics: planDiagnostics
             )
+            #if DEBUG
+            if fileTest, let model {
+                try FileUITestFixture.stage(in: model, directory: path)
+            }
+            #endif
             failure = nil
         } catch is CancellationError {
             return
@@ -213,6 +220,39 @@ private struct WorkspaceRoot: View {
 }
 
 #if DEBUG
+@MainActor
+private enum FileUITestFixture {
+    static let filename = "Quarterly-report-2026-international-partners-reviewed-revision-03.csv"
+    static let csv = "name,total\nCSV_BODY_ONLY,42"
+
+    static func stage(in model: WorkspaceModel, directory: URL) throws {
+        for (name, body) in [("Discard.md", "DISCARDED_BODY"), (filename, csv)] {
+            let url = directory.appendingPathComponent(name)
+            try Data(body.utf8).write(to: url)
+            defer { try? FileManager.default.removeItem(at: url) }
+            guard case .text(let file) = try MessageFilePreparation.prepare(url, sendOriginal: false) else {
+                throw WorkspaceError.missingRecord
+            }
+            model.addTextFile(file)
+        }
+    }
+
+    static func reply(to request: ChatRequest, emit: (GenerationEvent) -> Void) throws {
+        guard let input = request.turns.last?.text, input.contains(filename), input.contains(csv),
+              !input.contains("DISCARDED_BODY"), !input.contains("Discard.md") else {
+            throw ProviderError.invalidResponse
+        }
+        let size = CGSize(width: 160, height: 80)
+        let image = UIGraphicsImageRenderer(size: size).image { context in
+            UIColor.systemTeal.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+        }
+        guard let png = image.pngData() else { throw WorkspaceError.invalidImage }
+        emit(.media(try GeneratedMedia(name: "Chart.png", mimeType: "image/png", data: png)))
+        emit(.media(try GeneratedMedia(name: "Result.csv", mimeType: "text/csv", data: Data("total\n42".utf8))))
+    }
+}
+
 private struct UITestCredentials: CredentialStore {
     func key(for provider: ProviderID) throws -> String? { provider == .openAI ? "fixture" : nil }
     func set(_ key: String, for provider: ProviderID) throws {}
@@ -221,11 +261,16 @@ private struct UITestCredentials: CredentialStore {
 
 private struct UITestProvider: AIProvider {
     let id = ProviderID.openAI
+    let fileTest: Bool
 
     func availableModels(_ key: String) async throws -> [AIModel] { [] }
 
     func sendMessage(_ request: ChatRequest, key: String, emit: (GenerationEvent) -> Void) async throws {
-        emit(.text("Fixture native reply"))
+        if fileTest {
+            try FileUITestFixture.reply(to: request, emit: emit)
+        } else {
+            emit(.text("Fixture native reply"))
+        }
         emit(.completed)
     }
 

@@ -245,7 +245,7 @@ final class WorkspaceUITests: XCTestCase {
 
     func testGeminiCanSwitchBetweenAPIAndVPS() {
         let app = XCUIApplication()
-        app.launchArguments += ["--ui-testing", "-AppleLanguages", "(en)"]
+        app.launchArguments += ["--ui-testing", "--ui-testing-chat", "-AppleLanguages", "(en)"]
         app.launch()
         app.buttons["modelSelector"].tap()
         app.buttons["Gemini"].tap()

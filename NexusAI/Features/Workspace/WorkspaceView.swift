@@ -76,10 +76,28 @@ struct WorkspaceView: View {
                     .accessibilityLabel("Dismiss workspace")
                     .accessibilityIdentifier("workspaceScrim")
                 }
-
+            }
+            .frame(width: geometry.size.width, height: geometry.size.height, alignment: .leading)
+            .contentShape(Rectangle())
+            .clipped()
+            .coordinateSpace(name: "workspaceViewport")
+            .simultaneousGesture(drawerGesture(width: drawerWidth))
+            // The viewport clips the sliding chat horizontally and to its safe-area
+            // layout. Keep both the drawer and attachment sheet glass outside it.
+            .background(alignment: .leading) {
+                GlassDrawerBackdrop()
+                    .frame(width: drawerWidth)
+                    .ignoresSafeArea(.container, edges: .vertical)
+                    .offset(x: drawerWidth * (drawerProgress - 1))
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            .overlay {
                 if let draft = attachmentPanelDraft {
                     AttachmentOverlayView(
                         limit: ImagePreparation.maximumCount - model.images.count,
+                        canGenerateFiles: model.canGenerateFiles && model.activeGeneration == nil,
+                        generateFiles: model.generateFiles,
                         close: { attachmentPanelDraft = nil },
                         open: { source in
                             attachmentPanelDraft = nil
@@ -91,23 +109,7 @@ struct WorkspaceView: View {
                             attachmentPanelDraft = nil
                         }
                     )
-                    .zIndex(1)
                 }
-            }
-            .frame(width: geometry.size.width, height: geometry.size.height, alignment: .leading)
-            .contentShape(Rectangle())
-            .clipped()
-            .coordinateSpace(name: "workspaceViewport")
-            .simultaneousGesture(drawerGesture(width: drawerWidth))
-            // The viewport clips the sliding chat horizontally and to its safe-area
-            // layout. Keep the drawer material outside that clip.
-            .background(alignment: .leading) {
-                GlassDrawerBackdrop()
-                    .frame(width: drawerWidth)
-                    .ignoresSafeArea(.container, edges: .vertical)
-                    .offset(x: drawerWidth * (drawerProgress - 1))
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
             }
         }
         .animation(reduceMotion ? nil : GlassTokens.panelMotion, value: attachmentPanelDraft != nil)
@@ -193,7 +195,7 @@ struct WorkspaceView: View {
 
             if let step = model.agentStep, model.activeGeneration == model.activeConversation?.id {
                 Text(step).workspaceFont(.caption).foregroundStyle(style.secondary)
-            } else if model.agentEnabled && model.officialDestination == nil {
+            } else if model.agentEnabled && model.officialDestination == nil && !model.usesVPS && model.model?.isImageGenerationModel != true && !model.generateFiles {
                 Text("Agent · Next message uses two model requests").workspaceFont(.caption).foregroundStyle(style.secondary)
             }
             GlassComposer(model: model, focused: $composerFocused, attachmentSource: $attachmentSource, openAttachments: {
@@ -251,7 +253,7 @@ struct WorkspaceView: View {
                     sheet = .models
                 }
                 Spacer(minLength: 0)
-                if model.officialDestination == nil && !model.usesVPS {
+                if model.officialDestination == nil && !model.usesVPS && model.model?.isImageGenerationModel != true && !model.generateFiles {
                     GlassIconButton(symbol: "wand.and.stars", label: "Agent mode", filled: model.agentEnabled, quiet: true) {
                         model.agentEnabled.toggle()
                     }

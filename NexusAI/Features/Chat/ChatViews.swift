@@ -20,7 +20,11 @@ struct TranscriptView: View {
                                 message: message, url: model.repository.url,
                                 availableWidth: max(0, viewport.size.width - style.gutter * 2),
                                 response: model.response,
-                                isGenerating: model.activeGeneration == model.activeConversation?.id && message.status == .generating
+                                isGenerating: model.activeGeneration == model.activeConversation?.id && message.status == .generating,
+                                mediaLayoutChanged: {
+                                    guard following, message.id == model.messages.last?.id else { return }
+                                    DispatchQueue.main.async { if following { reader.scrollTo("end", anchor: .bottom) } }
+                                }
                             )
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -121,62 +125,49 @@ private struct MessageView: View {
     let availableWidth: CGFloat
     let response: LiveResponse
     let isGenerating: Bool
+    let mediaLayoutChanged: () -> Void
     @Environment(\.workspaceStyle) private var style
     @ScaledMetric(relativeTo: .body) private var markdownScale: CGFloat = 1
     @State private var preview: Attachment?
-    @State private var showActions = false
+    @State private var imagePreview: Attachment?
 
     var body: some View {
         Group {
             if message.role == .user { userContent }
             else { messageContent.padding(style.metric(4)).frame(maxWidth: .infinity, alignment: .leading) }
         }
-            .accessibilityAction(named: Text("Copy message")) { copyMessage() }
-            .sheet(isPresented: $showActions) {
-                GlassContextMenu(title: Text("Message options")) {
-                    if !message.text.isEmpty {
-                        GlassActionRow(title: "Copy message", symbol: "doc.on.doc") {
-                            copyMessage()
-                            showActions = false
-                        }
-                    }
-                    if message.provider != nil {
-                        if !message.text.isEmpty { GlassDivider() }
-                        VStack(alignment: .leading, spacing: style.metric(4)) {
-                            Text(providerName).workspaceFont(.subheadline, weight: .semibold)
-                            if let model = message.model { Text(model).workspaceFont(.caption, design: .monospaced) }
-                            if let routeLabel { routeLabel.workspaceFont(.caption) }
-                        }
-                        .fixedSize(horizontal: false, vertical: true)
-                        .foregroundStyle(style.secondary)
-                        .padding(.vertical, style.metric(9))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
+        .accessibilityActions {
+            if !message.displayText.isEmpty {
+                Button("Copy message") { UIPasteboard.general.string = message.displayText }
             }
-            .sheet(item: $preview) { item in
-                GlassSheet(title: Text(item.name)) {
-                    attachmentImage(item)
-                        .padding(style.gutter)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            }
+        }
+        .sheet(item: $preview) { item in
+            MessageMediaViewer(item: item, source: url(item))
+        }
+        .fullScreenCover(item: $imagePreview) { item in
+            MessageMediaViewer(item: item, source: url(item))
+        }
     }
 
     private var userContent: some View {
         let inset = max(6, style.metric(9))
         let radius = max(10, style.metric(15))
-        let photoWidth = max(1, min(480, availableWidth) - style.control - style.metric(28) - inset * 2)
-        return HStack(alignment: .bottom, spacing: style.metric(4)) {
+        let photoWidth = max(1, min(480, availableWidth) - style.metric(24) - inset * 2)
+        return HStack(alignment: .bottom, spacing: 0) {
             Spacer(minLength: style.metric(24))
             VStack(alignment: .leading, spacing: max(5, style.metric(7))) {
                 if !message.attachments.isEmpty {
                     UserMessageAttachments(attachments: message.attachments, availableWidth: photoWidth, url: url) {
-                        preview = $0
+                        imagePreview = $0
                     }
                 }
-                if !message.text.isEmpty {
-                    Text(message.text).workspaceFont(.body).lineSpacing(style.metric(3))
+                ForEach(message.sentFiles ?? []) { file in
+                    ChatFileCard(name: file.name, bytes: file.bytes)
+                        .frame(width: min(photoWidth, 264))
+                        .accessibilityIdentifier("messageFileCard")
+                }
+                if !message.displayText.isEmpty {
+                    Text(message.displayText).workspaceFont(.body).lineSpacing(style.metric(3))
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
                 }
@@ -186,7 +177,6 @@ private struct MessageView: View {
             .accessibilityElement(children: .contain)
             .accessibilityLabel("You")
             .accessibilityIdentifier("userMessageBubble")
-            GlassIconButton(symbol: "ellipsis", label: "Message options", quiet: true) { showActions = true }
         }
         .frame(maxWidth: 480, alignment: .trailing)
         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -197,9 +187,8 @@ private struct MessageView: View {
             Text(message.role == .system ? "System" : "Assistant")
                 .workspaceFont(.caption, weight: .semibold)
                 .foregroundStyle(style.secondary)
-            if !message.attachments.isEmpty { attachmentsView }
             if isGenerating {
-                LiveMessage(response: response)
+                LiveMessage(response: response, creatingMedia: message.metadata["creatingMedia"] == "true")
             } else if !message.text.isEmpty {
                 if message.role == .assistant {
                     MarkdownView(text: message.text, config: workspaceMarkdown(style, textScale: markdownScale))
@@ -212,6 +201,7 @@ private struct MessageView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
+            if !message.attachments.isEmpty { attachmentsView }
             if !isGenerating && message.status != .complete {
                 VStack(alignment: .leading, spacing: style.metric(4)) {
                     Text(statusTitle).workspaceFont(.caption, weight: .semibold)
@@ -227,49 +217,26 @@ private struct MessageView: View {
     }
 
     private var attachmentsView: some View {
-        ScrollView(.horizontal) {
-            HStack {
-                ForEach(message.attachments) { item in
-                    Button { preview = item } label: {
-                        attachmentImage(item).frame(width: style.metric(92), height: style.metric(74))
-                            .background(style.elevated)
-                            .clipShape(GlassContour(radius: style.controlRadius))
+        VStack(alignment: .leading, spacing: style.metric(8)) {
+            ForEach(message.attachments) { item in
+                if item.isImage {
+                    Button { imagePreview = item } label: {
+                        MessageImageThumbnail(url: url(item), maxWidth: max(1, availableWidth - style.metric(8)),
+                                              maxHeight: style.metric(420), onReady: mediaLayoutChanged)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(GlassPress())
                     .accessibilityLabel(Text(item.name))
+                    .accessibilityHint("Opens full-screen image viewer")
+                    .accessibilityIdentifier("generatedImage")
+                } else {
+                    ChatFileCard(name: item.name, bytes: item.bytes, open: { preview = item })
+                        .frame(width: max(1, min(availableWidth - style.metric(8), 320)))
+                        .accessibilityIdentifier("generatedFileCard")
                 }
             }
         }
-        .scrollIndicators(.hidden)
-    }
-
-    private var providerName: String {
-        if case .official(let destination) = message.hybridRoute { return destination.name }
-        if let name = message.providerName { return name }
-        switch message.provider {
-        case .openAI: return "ChatGPT"
-        case .anthropic: return "Claude"
-        case .gemini: return "Gemini"
-        case nil: return "Assistant"
-        }
-    }
-
-    private var routeLabel: Text? {
-        guard message.role == .assistant || message.provider != nil else { return nil }
-        switch message.hybridRoute {
-        case .official: return message.role == .assistant ? Text("Externally generated · Official App") : Text("Official App")
-        case .custom: return Text("Custom API · API billing")
-        case .vps:
-            let provider = message.provider == .openAI ? "ChatGPT" : "Gemini"
-            return Text("\(provider) · VPS")
-        case nil:
-            if message.provider == .openAI { return message.openAIBilling == .chatGPTPlan ? Text("ChatGPT plan") : Text("ChatGPT · API") }
-            return message.provider == nil ? nil : Text("Native API · API billing")
-        }
-    }
-
-    private func copyMessage() {
-        if !message.text.isEmpty { UIPasteboard.general.string = message.text }
     }
 
     private var statusTitle: LocalizedStringKey {
@@ -281,21 +248,11 @@ private struct MessageView: View {
         }
     }
 
-    @ViewBuilder
-    private func attachmentImage(_ item: Attachment) -> some View {
-        if let image = UIImage(contentsOfFile: url(item).path) {
-            Image(uiImage: image).resizable().scaledToFit()
-        } else {
-            Image(systemName: "photo.badge.exclamationmark")
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(style.elevated)
-                .accessibilityLabel("Image unavailable")
-        }
-    }
 }
 
 private struct LiveMessage: View {
     @ObservedObject var response: LiveResponse
+    let creatingMedia: Bool
     @Environment(\.workspaceStyle) private var style
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .body) private var markdownScale: CGFloat = 1
@@ -304,7 +261,8 @@ private struct LiveMessage: View {
         if response.visibleText.isEmpty {
             HStack(spacing: 9) {
                 ProgressView().controlSize(.small).accessibilityHidden(true)
-                Text("Waiting for response").workspaceFont(.caption).foregroundStyle(style.secondary)
+                Text(creatingMedia ? "Generating attachment" : "Waiting for response")
+                    .workspaceFont(.caption).foregroundStyle(style.secondary)
             }
         } else {
             StreamedMarkdownView(
@@ -314,6 +272,12 @@ private struct LiveMessage: View {
                 .id(style.dark)
                 .safeMessageLinks()
                 .frame(maxWidth: .infinity, alignment: .leading)
+            if creatingMedia {
+                ProgressView("Generating attachment")
+                    .controlSize(.small)
+                    .workspaceFont(.caption)
+                    .foregroundStyle(style.secondary)
+            }
         }
     }
 }

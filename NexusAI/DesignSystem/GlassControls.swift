@@ -99,7 +99,8 @@ struct GlassToggle: View {
             withAnimation(reduceMotion ? nil : GlassTokens.contentMotion) { isOn.toggle() }
         } label: {
             HStack(spacing: 12) {
-                Text(title).compactControlLabel()
+                Text(title).multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 ZStack(alignment: isOn ? .trailing : .leading) {
                     Capsule().fill(isOn ? style.text : style.pressed)
@@ -126,6 +127,32 @@ struct GlassChoice<Value: Hashable>: Identifiable {
     let label: Text
 }
 
+/// Keep the value visible when a long title or Dynamic Type leaves no room beside it.
+struct GlassValueLabel<Title: View, Value: View>: View {
+    let title: Title
+    let value: Value
+    @Environment(\.workspaceStyle) private var style
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 0) {
+                title.fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 8)
+                value.fixedSize(horizontal: true, vertical: false)
+            }
+            VStack(alignment: .leading, spacing: style.metric(3)) {
+                title
+                value
+            }
+            .multilineTextAlignment(.leading)
+            .lineLimit(3)
+            .truncationMode(.middle)
+            .padding(.vertical, style.metric(5))
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
 struct GlassSelector<Value: Hashable>: View {
     let title: LocalizedStringKey
     @Binding var selection: Value
@@ -140,10 +167,11 @@ struct GlassSelector<Value: Hashable>: View {
                 setExpanded(!expanded)
             } label: {
                 HStack(spacing: 12) {
-                    Text(title).compactControlLabel().layoutPriority(1)
-                    Spacer(minLength: 4)
-                    options.first(where: { $0.id == selection })?.label
-                        .foregroundStyle(style.secondary).compactControlLabel()
+                    GlassValueLabel(
+                        title: Text(title),
+                        value: (options.first(where: { $0.id == selection })?.label ?? Text(""))
+                            .foregroundStyle(style.secondary)
+                    )
                     Image(systemName: expanded ? "chevron.up" : "chevron.down")
                         .workspaceFont(.caption2, weight: .semibold).foregroundStyle(style.secondary)
                         .accessibilityHidden(true)
@@ -162,7 +190,8 @@ struct GlassSelector<Value: Hashable>: View {
                             setExpanded(false)
                         } label: {
                             HStack {
-                                option.label.compactControlLabel()
+                                option.label.multilineTextAlignment(.leading)
+                                    .lineLimit(3).truncationMode(.middle)
                                 Spacer()
                                 if option.id == selection { Image(systemName: "checkmark").accessibilityHidden(true) }
                             }

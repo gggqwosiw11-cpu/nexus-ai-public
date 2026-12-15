@@ -1,6 +1,50 @@
 import XCTest
 
 final class ComposerLayoutUITests: XCTestCase {
+    func testAttachmentMenuAnchorsToComposerSafeEdgeAndPreservesDraft() {
+        let app = XCUIApplication()
+        app.launchArguments += ["--ui-testing", "--ui-testing-chat", "-AppleLanguages", "(en)"]
+        app.launch()
+
+        let attach = app.buttons["Attach images"]
+        XCTAssertTrue(attach.waitForExistence(timeout: 10))
+        // The idle composer and the last menu action share a safe-area baseline,
+        // including on SE (no home indicator) and on phones with an inset.
+        let bottom = attach.frame.maxY
+        let window = app.windows.firstMatch.frame
+        let field = app.textFields["messageInput"].firstMatch
+        let composer = field.exists ? field : app.textViews["messageInput"].firstMatch
+        composer.tap()
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        composer.typeText("Keep this draft")
+        attach.tap()
+        let files = app.buttons["attachmentFiles"]
+        XCTAssertTrue(files.waitForExistence(timeout: 6))
+        expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: keyboard)
+        waitForExpectations(timeout: 8)
+
+        let camera = app.buttons["attachmentCamera"]
+        let gallery = app.buttons["attachmentGallery"]
+        for action in [camera, gallery, files] {
+            XCTAssertTrue(action.isHittable)
+            XCTAssertGreaterThanOrEqual(action.frame.height, 44)
+            XCTAssertGreaterThanOrEqual(action.frame.minX, window.minX)
+            XCTAssertLessThanOrEqual(action.frame.maxX, window.maxX)
+        }
+        XCTAssertLessThan(camera.frame.maxY, gallery.frame.minY)
+        XCTAssertLessThan(gallery.frame.maxY, files.frame.minY)
+        XCTAssertEqual(files.frame.maxY, bottom, accuracy: 3)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "attachment-menu-safe-edge"
+        shot.lifetime = .keepAlways
+        add(shot)
+
+        app.buttons["Close attachment panel"].tap()
+        XCTAssertTrue(attach.waitForExistence(timeout: 5))
+        XCTAssertEqual(composer.value as? String, "Keep this draft")
+    }
+
     func testModelSelectorBelowHeaderAndDraftCanGrow() {
         let app = XCUIApplication()
         app.launchArguments += ["--ui-testing", "--ui-testing-chat", "--ui-testing-long-model", "-AppleLanguages", "(en)"]

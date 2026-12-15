@@ -2,10 +2,15 @@ import Foundation
 
 enum ProviderError: LocalizedError, Equatable {
     case invalidResponse, unauthorized, rateLimited, unavailable, rejected(Int)
+    case invalidMedia, mediaTooLarge, mediaOrigin, unsupportedOutput
     case disconnected, interrupted, contentBlocked, outputLimit, incompatibleImages, invalidImage, imageTooLarge, noModel
 
     var errorDescription: String? {
         switch self {
+        case .invalidMedia: return "The provider returned an unsupported or damaged file."
+        case .mediaTooLarge: return "Generated files exceed the limit of 8 MB each, 16 MB total, or 8 files."
+        case .mediaOrigin: return "For privacy, Nexus only downloads files from the provider’s own HTTPS address."
+        case .unsupportedOutput: return "This model or connection doesn’t support the requested output."
         case .invalidResponse: return "The provider returned an unreadable response."
         case .unauthorized: return "The provider rejected the API key or its permissions."
         case .rateLimited: return "The provider rate limit or quota was reached."
@@ -17,7 +22,7 @@ enum ProviderError: LocalizedError, Equatable {
         case .outputLimit: return "Generation stopped at the model output limit."
         case .incompatibleImages: return "The selected model does not accept image attachments."
         case .invalidImage: return "The provider could not read an attached image."
-        case .imageTooLarge: return "The attached image exceeds the provider’s size limit."
+        case .imageTooLarge: return "The attached image exceeds the provider's size limit."
         case .noModel: return "Select an available model before sending."
         }
     }
@@ -57,8 +62,14 @@ enum ProviderError: LocalizedError, Equatable {
 }
 
 protocol ProviderTransport {
+    func binary(_ request: URLRequest, maximumBytes: Int) async throws -> Data
     func json(_ request: URLRequest) async throws -> JSONObject
     func events(_ request: URLRequest, consume: @MainActor (ServerEvent) throws -> Bool) async throws
+}
+
+extension ProviderTransport {
+    // Test/alternate transports must opt into binary downloads. Never bypass their trust policy.
+    func binary(_ request: URLRequest, maximumBytes: Int) async throws -> Data { throw ProviderError.unsupportedOutput }
 }
 
 typealias JSONObject = [String: Any]
@@ -88,12 +99,29 @@ struct HTTPProviderTransport: ProviderTransport {
 
     func json(_ request: URLRequest) async throws -> JSONObject {
         do {
-            let (data, response) = try await session.data(for: request)
-            try check(response, body: data)
-            return try decode(data)
+            return try decode(await boundedData(request, limit: 24 * 1024 * 1024))
         } catch {
             throw map(error)
         }
+    }
+
+    func binary(_ request: URLRequest, maximumBytes: Int) async throws -> Data {
+        do { return try await boundedData(request, limit: maximumBytes) }
+        catch { throw map(error) }
+    }
+
+    private func boundedData(_ request: URLRequest, limit: Int) async throws -> Data {
+        let (bytes, response) = try await session.bytes(for: request)
+        defer { bytes.task.cancel() }
+        guard response.expectedContentLength <= limit else { throw ProviderError.mediaTooLarge }
+        var body = Data()
+        if response.expectedContentLength > 0 { body.reserveCapacity(Int(response.expectedContentLength)) }
+        for try await byte in bytes {
+            guard body.count < limit else { throw ProviderError.mediaTooLarge }
+            body.append(byte)
+        }
+        try check(response, body: body)
+        return body
     }
 
     func events(_ request: URLRequest, consume: @MainActor (ServerEvent) throws -> Bool) async throws {

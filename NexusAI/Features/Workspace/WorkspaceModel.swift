@@ -24,7 +24,7 @@ final class WorkspaceModel: ObservableObject {
     @Published var confirmChatGPTPlan = false
     @Published private(set) var showManageUsageOnError = false
     @Published private(set) var draftProject: UUID?
-    private(set) var draftSessionID = UUID() { didSet { documents = []; textFiles = [] } }
+    private(set) var draftSessionID = UUID() { didSet { documents = []; textFiles = []; generateFiles = false } }
     @Published private(set) var documents: [VPSDocument] = []
     @Published private(set) var textFiles: [ComposerTextFile] = []
 
@@ -42,6 +42,23 @@ final class WorkspaceModel: ObservableObject {
     private var preparedDraftText: String {
         ([draft.trimmingCharacters(in: .whitespacesAndNewlines)] + textFiles.map(\.prompt))
             .filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
+
+    private var draftTitle: String {
+        let prompt = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        return makeTitle(prompt.isEmpty ? (textFiles.first?.name ?? documents.first?.name ?? "") : prompt)
+    }
+
+    private func userMessage(input: String, in chat: Conversation) -> Message {
+        let summaries = textFiles.map { SentFile(id: $0.id, name: $0.name, bytes: $0.bytes) }
+            + documents.map { SentFile(id: $0.id, name: $0.name, bytes: $0.data.count) }
+        return Message(
+            role: .user, text: input, date: chat.modified, attachments: images.map(\.attachment),
+            provider: chat.provider, model: chat.model, openAIBilling: chat.openAIBilling,
+            hybridRoute: chat.hybridRoute, providerName: chat.providerName,
+            sentFiles: summaries.isEmpty ? nil : summaries,
+            displayPrompt: summaries.isEmpty ? nil : draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        )
     }
     var canAttachVPSDocuments: Bool { usesVPS && draftProvider == .openAI }
 
@@ -159,8 +176,12 @@ final class WorkspaceModel: ObservableObject {
     var billingMismatch: Bool { draftHybridRoute == nil && draftProvider == .openAI && draftOpenAIBilling != openAIBilling }
     var canUseChatGPTPlan: Bool { chatGPTConnection == .connected && chatGPTProvider != nil }
     var hasChatGPTSession: Bool { chatGPT?.registration?.grant != nil }
+    private var requiresImagePrompt: Bool {
+        draftHybridRoute == nil && draftProvider == .openAI && !usesChatGPTPlan && model?.isImageGenerationModel == true
+    }
     var canSend: Bool {
         let hasText = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !textFiles.isEmpty
+        if requiresImagePrompt && !hasText { return false }
         if !documents.isEmpty && (!canAttachVPSDocuments || !VPSDocument.fits(documents, images: images.map(\.data))) { return false }
         if officialDestination != nil {
             return generation == nil && activeConversation?.pendingHandoff == nil && hasText
@@ -197,6 +218,16 @@ final class WorkspaceModel: ObservableObject {
 
     @Published var agentEnabled = false
     @Published private(set) var agentStep: String?
+    @Published var generateFiles = false
+    var canGenerateFiles: Bool {
+        guard draftHybridRoute == nil, !usesChatGPTPlan, !billingMismatch, let model,
+              !model.isImageGenerationModel else { return false }
+        switch draftProvider {
+        case .openAI: return model.tools
+        case .anthropic: return model.codeExecution == true
+        case .gemini: return false
+        }
+    }
 
     func newConversation(project: UUID? = nil) {
         guard persistDraft() else { return }
@@ -266,12 +297,15 @@ final class WorkspaceModel: ObservableObject {
         draftModel = id
         draftOpenAIBilling = billing
         draftHybridRoute = route
-        if officialDestination != nil || usesVPS { agentEnabled = false }
+        generateFiles = false
+        if officialDestination != nil || usesVPS || model?.isImageGenerationModel == true { agentEnabled = false }
     }
 
     func updatePreferences(_ updated: Preferences) {
         do {
             try repository.save(updated)
+            if updated.provider != preferences.provider || updated.model != preferences.model ||
+                updated.openAIBilling != preferences.openAIBilling { generateFiles = false }
             preferences = updated
             if activeConversation == nil {
                 if draftHybridRoute != nil { return }
@@ -391,13 +425,17 @@ final class WorkspaceModel: ObservableObject {
         guard !messages.contains(where: { $0.attachments.contains(photo.attachment) }) else { return }
         guard images.count < ImagePreparation.maximumCount else { report(WorkspaceError.fileTooLarge); return }
         addImage(photo)
-        guard autoSend else { return }
+        guard autoSend, images.contains(where: { $0.id == photo.id }) else { return }
         guard officialDestination == nil else {
             errorMessage = "Photo kept in the composer. Choose an API model to attempt sending it."
             return
         }
         guard generation == nil else {
             errorMessage = "Photo kept in the composer. Send it after the current response finishes."
+            return
+        }
+        guard !requiresImagePrompt || !preparedDraftText.isEmpty else {
+            errorMessage = "Photo kept in the composer. Describe the changes you want before sending."
             return
         }
         send()
@@ -426,7 +464,8 @@ final class WorkspaceModel: ObservableObject {
             let settings = ProviderSettings(catalog: catalog, lastConnected: Date())
             try repository.save(settings, for: provider)
             providerSettings[provider] = settings
-            if draftProvider == provider && !billingMismatch && draftModel.isEmpty, let first = catalog.first {
+            if draftProvider == provider && !billingMismatch && draftModel.isEmpty,
+               let first = catalog.first(where: { !$0.isImageGenerationModel }) {
                 selectModel(provider: provider, id: first.id)
             }
         } catch is CancellationError {
@@ -589,31 +628,31 @@ final class WorkspaceModel: ObservableObject {
                 assistant.openAIBilling = conversation.openAIBilling
                 assistant.status = .generating
                 assistant.generationError = nil
-                assistant.metadata = [:]
+                assistant.metadata = model.isImageGenerationModel ? ["creatingMedia": "true"] : [:]
                 try repository.saveMessage(assistant, in: conversation.id)
                 messages[messages.count - 1] = assistant
                 beginGeneration(adapter, key: key, plan: plan, request: request, conversation: conversation, assistant: assistant)
                 return
             }
             let input = preparedDraftText
-            guard !input.isEmpty || !images.isEmpty else { return }
+            guard !input.isEmpty || (!images.isEmpty && !requiresImagePrompt) else { return }
             var conversation = activeConversation ?? Conversation(
-                title: makeTitle(input), provider: draftProvider, model: draftModel,
+                title: draftTitle, provider: draftProvider, model: draftModel,
                 projectID: draftProject, settings: conversationSettings,
                 openAIBilling: draftHybridRoute == nil && draftProvider == .openAI ? draftOpenAIBilling : nil,
                 hybridRoute: draftHybridRoute, providerName: draftCustomProvider?.name
             )
             let sentAt = Date()
             conversation.modified = sentAt
-            let user = Message(role: .user, text: input, date: sentAt, attachments: images.map(\.attachment),
-                               provider: draftProvider, model: draftModel, openAIBilling: conversation.openAIBilling,
-                               hybridRoute: draftHybridRoute, providerName: draftCustomProvider?.name)
+            let user = userMessage(input: input, in: conversation)
+            var request = try buildRequest(model: model, conversation: conversation, input: input, history: messages, staged: images)
+            request.generateFiles = generateFiles && canGenerateFiles
             let assistant = Message(
                 role: .assistant, text: "", date: sentAt.addingTimeInterval(0.001), status: .generating,
                 provider: draftProvider, model: draftModel,
+                metadata: request.generateFiles || model.isImageGenerationModel ? ["creatingMedia": "true"] : [:],
                 openAIBilling: conversation.openAIBilling, hybridRoute: draftHybridRoute, providerName: draftCustomProvider?.name
             )
-            let request = try buildRequest(model: model, conversation: conversation, input: input, history: messages, staged: images)
             try repository.saveTurn(conversation, user: user, assistant: assistant, images: images)
             clearSentDraft()
             activeConversation = conversation
@@ -631,7 +670,7 @@ final class WorkspaceModel: ObservableObject {
         activeGeneration = conversation.id
         generationUsesChatGPT = plan
         response.reset()
-        let agent = agentEnabled
+        let agent = agentEnabled && !request.model.isImageGenerationModel
         agentEnabled = false
         generation = Task { await run(adapter, agent: agent, key: key, plan: plan, request: request, conversation: conversation, assistant: assistant) }
     }
@@ -641,6 +680,7 @@ final class WorkspaceModel: ObservableObject {
         conversation: Conversation, assistant: Message
     ) async {
         var result = assistant
+        var media = ReplyMedia()
         var receivedText = false
         let clock = ContinuousClock()
         var lastSaved = clock.now
@@ -673,6 +713,7 @@ final class WorkspaceModel: ObservableObject {
                     self.checkpoint()
                     lastSaved = clock.now
                 }
+            case .media(let item): media.append(item)
             case .metadata(let name, let value): result.metadata[name] = value
             case .completed: result.status = .complete
             }
@@ -691,9 +732,9 @@ final class WorkspaceModel: ObservableObject {
             let stream = plan || (conversation.settings.streaming && request.model.streaming)
             var finalRequest = request
             if agent {
-                agentStep = "1/2 � Preparing task"
+                agentStep = "1/2 · Preparing task"
                 finalRequest = try await AgentRuntime.prepare(request, provider: adapter, key: credential, stream: stream)
-                agentStep = "2/2 � Creating result"
+                agentStep = "2/2 · Creating result"
                 result.metadata["agent"] = "2"
             }
             if stream {
@@ -702,6 +743,8 @@ final class WorkspaceModel: ObservableObject {
                 try await adapter.sendMessage(finalRequest, key: credential, emit: emit)
             }
             if result.status == .generating { throw ProviderError.interrupted }
+            if !receivedText { result.text = "" }
+            if result.text.isEmpty && media.items.isEmpty && !media.exceedsLimit { throw ProviderError.invalidResponse }
         } catch is CancellationError {
             result.status = storageError == nil ? .stopped : .failed
             if storageError != nil { result.generationError = "Could not save this response." }
@@ -716,10 +759,28 @@ final class WorkspaceModel: ObservableObject {
             }
         }
         if let storageError { report(storageError) }
+        await finishReply(result, media: media, in: conversation.id)
+    }
+
+    private func finishReply(_ message: Message, media: ReplyMedia, in id: UUID) async {
+        // Don't checkpoint a terminal status until the bytes and their metadata are durable.
+        flushPartial = nil
+        var result = message
+        result.metadata.removeValue(forKey: "creatingMedia")
         response.update(result.text)
-        do { try repository.saveMessage(result, in: conversation.id) }
-        catch { report(error) }
-        if activeConversation?.id == conversation.id, let index = messages.firstIndex(where: { $0.id == result.id }) {
+        do {
+            result = try await repository.saveReply(result, in: id, media: result.status == .complete ? media : ReplyMedia())
+        } catch {
+            if error is CancellationError {
+                result.status = .stopped
+            } else {
+                result.status = .failed
+                result.generationError = media.exceedsLimit ? WorkspaceError.fileTooLarge.localizedDescription : "Could not save this response."
+            }
+            do { try repository.saveMessage(result, in: id) }
+            catch { report(error) }
+        }
+        if activeConversation?.id == id, let index = messages.firstIndex(where: { $0.id == result.id }) {
             messages[index] = result
         }
     }
@@ -741,7 +802,8 @@ final class WorkspaceModel: ObservableObject {
                 continue
             }
             var attachments: [Data] = []
-            for attachment in message.attachments {
+            // Generated output is local to this reply, never another provider's JPEG input.
+            for attachment in message.attachments where message.role == .user && attachment.isImage {
                 imageBytes += attachment.bytes
                 guard imageBytes <= ImagePreparation.maximumRequestImages else { throw WorkspaceError.fileTooLarge }
                 attachments.append(try Data(contentsOf: repository.url(for: attachment)))
@@ -769,7 +831,8 @@ final class WorkspaceModel: ObservableObject {
 
     private func modelID(for provider: ProviderID, preferred: String) -> String {
         let catalog = catalog(for: provider)
-        return catalog.first { $0.id == preferred }?.id ?? catalog.first?.id ?? ""
+        return catalog.first(where: { $0.id == preferred })?.id
+            ?? catalog.first(where: { !$0.isImageGenerationModel })?.id ?? ""
     }
 
     private func clearSentDraft() {
@@ -781,6 +844,7 @@ final class WorkspaceModel: ObservableObject {
         images = []
         documents = []
         textFiles = []
+        generateFiles = false
         restoringDraft = false
     }
 
@@ -894,13 +958,10 @@ extension WorkspaceModel {
             let documents = self.documents
             guard !input.isEmpty || !images.isEmpty || !documents.isEmpty else { return }
             guard documents.isEmpty || (canAttachVPSDocuments && VPSDocument.fits(documents, images: images.map(\.data))) else { throw VPSFailure.invalid }
-            let filenames = documents.map { "[File: \($0.name)]" }.joined(separator: "\n")
-            let displayed = [input, filenames].filter { !$0.isEmpty }.joined(separator: "\n")
-            var chat = activeConversation ?? Conversation(title: makeTitle(displayed), provider: draftProvider,
+            var chat = activeConversation ?? Conversation(title: draftTitle, provider: draftProvider,
                 model: "auto", projectID: draftProject, settings: conversationSettings, hybridRoute: .vps)
             chat.modified = Date()
-            let user = Message(role: .user, text: displayed, date: chat.modified, attachments: images.map(\.attachment),
-                               provider: draftProvider, model: "auto", hybridRoute: .vps)
+            let user = userMessage(input: input, in: chat)
             let assistant = Message(role: .assistant, text: "", date: chat.modified.addingTimeInterval(0.001),
                                     status: .generating, provider: draftProvider, model: "auto", hybridRoute: .vps)
             let turn = ChatRequest.Turn(role: .user, text: input, images: images.map(\.data))
@@ -934,8 +995,10 @@ extension WorkspaceModel {
         }
         generation = Task {
             defer { flushPartial = nil; generation = nil; activeGeneration = nil }
+            var media = ReplyMedia()
             do {
-                let finalText = try await client.run(id: assistant.id, conversation: chat, turn: turn, documents: documents) { text in
+                let finalText = try await client.run(id: assistant.id, conversation: chat, turn: turn,
+                                                     documents: documents, media: { media.append($0) }) { text in
                     guard text != result.text else { return }
                     result.text = text
                     self.response.update(text)
@@ -951,8 +1014,7 @@ extension WorkspaceModel {
                 result.status = resumable ? .interrupted : .failed
                 result.generationError = resumable ? VPSFailure.interrupted.localizedDescription : error.localizedDescription
             }
-            checkpoint()
-            if let index = messages.firstIndex(where: { $0.id == assistant.id }) { messages[index] = result }
+            await finishReply(result, media: media, in: chat.id)
         }
     }
 
@@ -961,13 +1023,12 @@ extension WorkspaceModel {
         guard !input.isEmpty else { return }
         do {
             if let pendingHandoff { displayedHandoff = pendingHandoff; return }
-            var conversation = activeConversation ?? Conversation(title: makeTitle(input), provider: destination.provider,
+            var conversation = activeConversation ?? Conversation(title: draftTitle, provider: destination.provider,
                 model: destination.rawValue, projectID: draftProject, settings: conversationSettings, hybridRoute: .official(destination))
             let session = PendingHandoff(destination: destination, prompt: input)
             conversation.modified = Date()
             conversation.pendingHandoff = session
-            let prompt = Message(role: .user, text: input, attachments: images.map(\.attachment), provider: destination.provider,
-                                 hybridRoute: .official(destination))
+            let prompt = userMessage(input: input, in: conversation)
             try repository.saveTurn(conversation, user: prompt, assistant: nil, images: images)
             clearSentDraft()
             activeConversation = conversation

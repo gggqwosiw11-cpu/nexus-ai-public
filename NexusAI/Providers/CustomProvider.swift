@@ -150,18 +150,17 @@ struct CustomChatProvider: AIProvider {
         }
         guard let choice = (response["choices"] as? [JSONObject])?.first,
               let message = choice["message"] as? JSONObject else { throw ProviderError.invalidResponse }
-        if let text = message["content"] as? String, !text.isEmpty { emit(.text(text)) }
+        var output = CompatibleOutput()
+        try output.collect(message, origin: configuration.endpoint(), emit: emit)
         try checkFinish(choice["finish_reason"] as? String)
-        guard message["content"] is String else { throw ProviderError.invalidResponse }
-        emit(.completed)
+        try await output.finish(using: transport, emit: emit)
     }
 
     func streamMessage(_ request: ChatRequest, key: String, emit: (GenerationEvent) -> Void) async throws {
-        var sawText = false
+        var output = CompatibleOutput()
+        let origin = try configuration.endpoint()
         try await transport.events(completionRequest(request, key: key, streaming: true)) { event in
             if event.data.trimmingCharacters(in: .whitespacesAndNewlines) == "[DONE]" {
-                guard sawText else { throw ProviderError.invalidResponse }
-                emit(.completed)
                 return true
             }
             let object = try decode(Data(event.data.utf8))
@@ -170,21 +169,20 @@ struct CustomChatProvider: AIProvider {
             }
             guard let choices = object["choices"] as? [JSONObject] else { throw ProviderError.invalidResponse }
             guard let choice = choices.first(where: { ($0["index"] as? Int ?? 0) == 0 }) else { return false }
-            if let delta = choice["delta"] as? JSONObject, let text = delta["content"] as? String, !text.isEmpty {
-                sawText = true
-                emit(.text(text))
+            if let delta = choice["delta"] as? JSONObject {
+                try output.collect(delta, origin: origin, emit: emit)
             }
             if let finish = choice["finish_reason"] as? String {
                 try checkFinish(finish)
-                guard sawText else { throw ProviderError.invalidResponse }
-                emit(.completed)
                 return true
             }
             return false
         }
+        try await output.finish(using: transport, emit: emit)
     }
 
     func completionRequest(_ request: ChatRequest, key: String, streaming: Bool) throws -> URLRequest {
+        guard !request.generateFiles else { throw ProviderError.unsupportedOutput }
         var turns: [JSONObject] = []
         if !request.instructions.isEmpty { turns.append(["role": "system", "content": request.instructions]) }
         for turn in request.turns {
@@ -226,5 +224,55 @@ struct CustomChatProvider: AIProvider {
         case "content_filter": throw ProviderError.contentBlocked
         default: throw ProviderError.interrupted
         }
+    }
+}
+
+/// OpenAI-compatible servers may use typed content parts or separate message/delta images.
+private struct CompatibleOutput {
+    private var batch = MediaBatch()
+    private var sawText = false
+
+    mutating func collect(_ message: JSONObject, origin: URL, emit: (GenerationEvent) -> Void) throws {
+        if let text = message["content"] as? String, !text.isEmpty {
+            sawText = true
+            emit(.text(text))
+        }
+        for part in message["content"] as? [JSONObject] ?? [] {
+            switch part["type"] as? String {
+            case "text", "output_text":
+                if let text = part["text"] as? String, !text.isEmpty {
+                    sawText = true
+                    emit(.text(text))
+                }
+            case "image", "image_url", "output_image": try image(part, origin: origin)
+            case "file", "output_file": try file(part["file"] as? JSONObject ?? part, origin: origin)
+            case "refusal": throw ProviderError.contentBlocked
+            default: break
+            }
+        }
+        for part in message["images"] as? [JSONObject] ?? [] { try image(part, origin: origin) }
+        for part in message["files"] as? [JSONObject] ?? [] { try file(part, origin: origin) }
+    }
+
+    private mutating func image(_ part: JSONObject, origin: URL) throws {
+        let address = (part["image_url"] as? JSONObject)?["url"] as? String ?? part["image_url"] as? String
+        guard let value = address ?? (part["url"] ?? part["b64_json"] ?? part["data"]) as? String else {
+            throw ProviderError.invalidMedia
+        }
+        try batch.add(value, name: part["name"] as? String ?? "", origin: origin, isImage: true)
+    }
+
+    private mutating func file(_ part: JSONObject, origin: URL) throws {
+        guard let value = (part["file_data"] ?? part["data"] ?? part["url"]) as? String else {
+            throw ProviderError.invalidMedia
+        }
+        try batch.add(value, name: (part["filename"] ?? part["name"]) as? String ?? "",
+                      type: (part["mime_type"] ?? part["mimeType"]) as? String ?? "", origin: origin)
+    }
+
+    @MainActor
+    func finish(using transport: ProviderTransport, emit: (GenerationEvent) -> Void) async throws {
+        guard sawText || !batch.isEmpty else { throw ProviderError.invalidResponse }
+        try await batch.finish(using: transport, emit: emit)
     }
 }

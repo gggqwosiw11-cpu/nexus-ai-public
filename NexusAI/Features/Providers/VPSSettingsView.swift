@@ -50,7 +50,7 @@ struct VPSSettingsView: View {
                     if busy { ProgressView() }
                     if saved { Text("Server verified").foregroundStyle(style.secondary) }
                     if let error { Text(error).foregroundStyle(style.errorText) }
-                    Text("Sign in to each website on the server. VPS sends your new message and attachments to that browser. API keys stay on this device.")
+                    Text("Nexus sends messages and supported attachments over HTTPS to your VPS. Model access depends on the provider set up there. API keys stay on this device.")
                         .workspaceFont(.footnote).foregroundStyle(style.secondary)
                     if model.vpsConfigured {
                         GlassActionRow(title: "Disconnect VPS", symbol: "trash", destructive: true) { removing = true }

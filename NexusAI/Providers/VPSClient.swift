@@ -128,7 +128,8 @@ struct VPSClient {
     }
 
     func run(id: UUID, conversation: Conversation, turn: ChatRequest.Turn?,
-             documents: [VPSDocument] = [], update: @MainActor (String) -> Void) async throws -> String {
+             documents: [VPSDocument] = [], media: @MainActor (GeneratedMedia) -> Void = { _ in },
+             update: @MainActor (String) -> Void) async throws -> String {
         let path = "jobs/" + id.uuidString
         var state: JSONObject
         if let turn {
@@ -149,7 +150,19 @@ struct VPSClient {
             let text = state["text"] as? String ?? ""
             if !text.isEmpty { await update(text) }
             switch state["status"] as? String {
-            case "done": guard !text.isEmpty else { throw VPSFailure.invalid }; return text
+            case "done":
+                // Old servers return text only. Never echo the user's upload arrays back as outputs.
+                var output = MediaBatch()
+                if let items = state["media"] as? [JSONObject] {
+                    for item in items {
+                        guard let value = (item["data"] ?? item["url"]) as? String else { throw ProviderError.invalidMedia }
+                        try output.add(value, name: item["name"] as? String ?? "",
+                                       type: item["mimeType"] as? String ?? "", origin: config.baseURL)
+                    }
+                }
+                guard !text.isEmpty || !output.isEmpty else { throw VPSFailure.invalid }
+                for file in try await output.resolve(using: transport) { await media(file) }
+                return text
             case "login": throw VPSFailure.login
             case "failed", "cancelled": throw VPSFailure.changed
             case "running", "queued": break

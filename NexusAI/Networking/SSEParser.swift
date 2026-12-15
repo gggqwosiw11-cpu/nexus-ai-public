@@ -6,6 +6,8 @@ struct ServerEvent: Equatable {
 }
 
 struct SSEParser {
+    // One encoded 8 MiB image plus its event envelope. The batch also enforces a decoded limit.
+    private static let maximumEventBytes = 12 * 1024 * 1024
     private var line: [UInt8] = []
     private var previousWasCR = false
     private var firstLine = true
@@ -24,7 +26,7 @@ struct SSEParser {
             line.removeAll(keepingCapacity: true)
             return event
         }
-        guard line.count < 4_194_304 else { throw ProviderError.invalidResponse }
+        guard line.count < Self.maximumEventBytes else { throw ProviderError.mediaTooLarge }
         line.append(byte)
         return nil
     }
@@ -49,7 +51,7 @@ struct SSEParser {
         case "event": name = value
         case "data":
             eventBytes += value.utf8.count + 1
-            guard eventBytes <= 4_194_304 else { throw ProviderError.invalidResponse }
+            guard eventBytes <= Self.maximumEventBytes else { throw ProviderError.mediaTooLarge }
             data.append(value)
         default: break
         }
