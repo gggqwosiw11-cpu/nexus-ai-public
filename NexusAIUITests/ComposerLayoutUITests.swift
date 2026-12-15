@@ -22,7 +22,13 @@ final class ComposerLayoutUITests: XCTestCase {
         let files = app.buttons["attachmentFiles"]
         XCTAssertTrue(files.waitForExistence(timeout: 6))
         XCTAssertFalse(app.buttons["attachmentCreateFiles"].exists)
-        expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: keyboard)
+        // UIKit can retain the keyboard accessibility node after dismissing it.
+        // Require it to be noninteractive and check the panel against the idle
+        // safe-area baseline below so a visible/inset keyboard still fails.
+        let keyboardHidden = NSPredicate { _, _ in
+            !keyboard.exists || !keyboard.isHittable
+        }
+        expectation(for: keyboardHidden, evaluatedWith: keyboard)
         waitForExpectations(timeout: 8)
 
         let camera = app.buttons["attachmentCamera"]
@@ -107,8 +113,15 @@ final class ComposerLayoutUITests: XCTestCase {
         let keyboard = app.keyboards.firstMatch
         if !keyboard.waitForExistence(timeout: 3) { composer.tap() }
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
-        composer.typeText("First line\nSecond line")
-        XCTAssertTrue((composer.value as? String)?.contains("Second line") == true)
+        composer.typeText("First line")
+        expectation(for: NSPredicate(format: "value == %@", "First line"), evaluatedWith: composer)
+        waitForExpectations(timeout: 5)
+        composer.typeText("\n")
+        expectation(for: NSPredicate(format: "value == %@", "First line\n"), evaluatedWith: composer)
+        waitForExpectations(timeout: 5)
+        composer.typeText("Second line")
+        expectation(for: NSPredicate(format: "value == %@", "First line\nSecond line"), evaluatedWith: composer)
+        waitForExpectations(timeout: 5)
         XCTAssertLessThanOrEqual(send.frame.maxY, app.keyboards.firstMatch.frame.minY + 1)
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "28-header-model-and-composer"
