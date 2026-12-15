@@ -99,6 +99,30 @@ final class VPSRecoveryTests: XCTestCase {
         XCTAssertEqual(corrupt.methods, ["GET"])
     }
 
+    func testPendingJobReleasesWaitAndCanBeCheckedWithoutAnotherUpload() async throws {
+        for status in ["queued", "running"] {
+            let answers = VPSRecoveryFixture([
+                .success(["status": status]), .success(["status": "running"]), .success(finished)
+            ])
+            let id = UUID()
+            let bounded = VPSClient(config, transport: answers, sleep: { _ in }, pendingWait: .zero)
+            do {
+                _ = try await bounded.run(id: id, conversation: chat, turn: imageTurn) { _ in }
+                XCTFail("An accepted job must not keep the composer busy indefinitely")
+            } catch {
+                XCTAssertEqual(error as? VPSFailure, .stillProcessing)
+                XCTAssertTrue(VPSFailure.stillProcessing.isResumable)
+            }
+            XCTAssertEqual(answers.methods, ["PUT"])
+
+            let response = try await client(answers).run(id: id, conversation: chat, turn: nil) { _ in }
+            XCTAssertEqual(response, "OK")
+            XCTAssertEqual(answers.methods, ["PUT", "GET", "GET"])
+            XCTAssertTrue(answers.requests.allSatisfy { $0.url?.path == "/v1/jobs/" + id.uuidString })
+            XCTAssertTrue(answers.requests.dropFirst().allSatisfy { $0.httpBody == nil })
+        }
+    }
+
     func testCancelledWaitStopsAttemptsWithoutResendingUpload() async throws {
         let answers = VPSRecoveryFixture([.success(["status": "queued"])])
         let waiting = VPSClient(config, transport: answers, sleep: { _ in throw CancellationError() })

@@ -1051,11 +1051,16 @@ extension WorkspaceModel {
                 result.status = .stopped
                 Task { _ = try? await client.call("jobs/" + assistant.id.uuidString, method: "DELETE") }
             } catch {
-                let resumable = (error as? VPSFailure)?.isResumable == true
+                let failure = error as? VPSFailure
+                let resumable = failure?.isResumable == true
                 result.status = resumable ? .interrupted : .failed
-                result.generationError = resumable
-                    ? "The connection was interrupted. Check the existing task without sending the message again."
-                    : error.localizedDescription
+                if failure == .stillProcessing {
+                    result.generationError = failure?.localizedDescription
+                } else {
+                    result.generationError = resumable
+                        ? "The connection was interrupted. Check the existing task without sending the message again."
+                        : error.localizedDescription
+                }
             }
             await finishReply(result, media: media, in: chat.id)
         }

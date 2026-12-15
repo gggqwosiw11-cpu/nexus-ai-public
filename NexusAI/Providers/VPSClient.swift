@@ -34,9 +34,9 @@ struct VPSConnection: Codable {
 
 enum VPSFailure: LocalizedError, Equatable {
     case setup, unauthorized, offline, login, changed, interrupted, invalid
-    case jobMissing, invalidAttachment, uploadTooLarge, rejected(Int), temporarilyUnavailable
+    case jobMissing, invalidAttachment, uploadTooLarge, rejected(Int), temporarilyUnavailable, stillProcessing
 
-    var isResumable: Bool { self == .offline || self == .temporarilyUnavailable || self == .interrupted }
+    var isResumable: Bool { self == .offline || self == .temporarilyUnavailable || self == .interrupted || self == .stillProcessing }
 
     var errorDescription: String? {
         switch self {
@@ -51,6 +51,7 @@ enum VPSFailure: LocalizedError, Equatable {
         case .login: return "Sign in on the VPS browser or complete the site's verification."
         case .changed: return "The website did not confirm the response. Check the conversation on the VPS before retrying."
         case .interrupted: return "Couldn't confirm the VPS task. Check the existing task before sending again."
+        case .stillProcessing: return "The VPS accepted this message but has not finished yet. Check the existing task without sending it again."
         case .invalid: return "Invalid VPS response."
         }
     }
@@ -108,12 +109,15 @@ struct VPSClient {
     let config: VPSConnection
     let transport: any ProviderTransport
     private let sleep: @Sendable (Duration) async throws -> Void
+    private let pendingWait: Duration
     private static let retryDelays: [Duration] = [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(12)]
 
     init(_ config: VPSConnection, transport: (any ProviderTransport)? = nil,
-         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
+         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+         pendingWait: Duration = .seconds(90)) {
         self.config = config
         self.sleep = sleep
+        self.pendingWait = pendingWait
         if let transport { self.transport = transport; return }
         let options = URLSessionConfiguration.ephemeral
         options.urlCredentialStorage = nil
@@ -179,6 +183,8 @@ struct VPSClient {
         } else {
             state = try await status(path)
         }
+        let clock = ContinuousClock()
+        let pendingDeadline = clock.now.advanced(by: pendingWait)
         while true {
             try Task.checkCancellation()
             let text = state["text"] as? String ?? ""
@@ -202,7 +208,11 @@ struct VPSClient {
             case "running", "queued": break
             default: throw VPSFailure.invalid
             }
-            try await sleep(.seconds(1))
+            // A healthy VPS can keep returning queued/running indefinitely.
+            // Releasing this wait never cancels or starts another remote job.
+            let remaining = clock.now.duration(to: pendingDeadline)
+            guard remaining > .zero else { throw VPSFailure.stillProcessing }
+            try await sleep(min(.seconds(1), remaining))
             state = try await status(path)
         }
     }
