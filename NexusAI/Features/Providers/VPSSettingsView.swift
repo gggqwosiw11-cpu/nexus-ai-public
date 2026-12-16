@@ -35,7 +35,7 @@ struct VPSSettingsView: View {
                             GlassTextField(symbol: "lock") {
                                 TextField("https://server:port", text: Binding(
                                     get: { config?.endpoint ?? "" },
-                                    set: { config?.endpoint = $0; saved = false }
+                                    set: { config?.endpoint = $0; saved = false; error = nil }
                                 )).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                             }
                             Text("Certificate SHA-256").workspaceFont(.caption)
@@ -49,8 +49,17 @@ struct VPSSettingsView: View {
                         }
                         .disabled(connection.baseURL == nil)
                     }
-                    if busy { ProgressView() }
-                    if saved { Text("Server verified").foregroundStyle(style.secondary) }
+                    if busy { ProgressView("Checking the HTTPS certificate and relay health…") }
+                    if saved {
+                        VStack(alignment: .leading, spacing: style.metric(4)) {
+                            Text("VPS reachable · HTTPS certificate verified")
+                            Text("Relay health and connection token verified")
+                            Text("Job API and provider sign-in not tested")
+                        }
+                        .workspaceFont(.caption)
+                        .foregroundStyle(style.secondary)
+                        .accessibilityIdentifier("vpsConnectionDiagnostics")
+                    }
                     if let error { Text(error).foregroundStyle(style.errorText) }
                     Text("Nexus sends messages and supported attachments over HTTPS to your VPS. Model access depends on the provider set up there. API keys stay on this device.")
                         .workspaceFont(.footnote).foregroundStyle(style.secondary)
