@@ -80,7 +80,7 @@ final class VPSRecoveryTests: XCTestCase {
             (.cannotConnectToHost, .connectionFailed, true), (.timedOut, .timedOut, true),
             (.secureConnectionFailed, .tlsFailed, false),
             (.appTransportSecurityRequiresSecureConnection, .atsBlocked, false),
-            (.serverCertificateHasBadDate, .certificateUntrusted, false)
+            (.serverCertificateHasBadDate, .certificateTrust(stage: .system, code: URLError.Code.serverCertificateHasBadDate.rawValue), false)
         ]
         for (code, expected, resumable) in errors {
             let failure = VPSFailure.network(code)
@@ -92,7 +92,8 @@ final class VPSRecoveryTests: XCTestCase {
     }
 
     func testTLSAndTokenRejectionsAllowManualReadOnlyRecoveryButNeverAutoRetry() {
-        let failures: [VPSFailure] = [.certificateMismatch, .certificateUntrusted, .tlsFailed, .atsBlocked, .unauthorized]
+        let failures: [VPSFailure] = [.certificateMismatch, .certificateUntrusted, .tlsFailed, .atsBlocked, .unauthorized,
+                                      .certificateTrust(stage: .evaluate, code: -67843)]
         for failure in failures {
             XCTAssertTrue(failure.canCheckExistingTask)
             XCTAssertFalse(failure.isResumable)

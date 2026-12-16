@@ -39,6 +39,15 @@ enum VPSFailure: LocalizedError, Equatable {
 
     case certificateMismatch, certificateUntrusted, tlsFailed, noInternet, hostNotFound, connectionFailed, timedOut, atsBlocked, healthEndpointMissing
 
+    enum TrustStage: String {
+        case system = "URLSession"
+        case setAnchor = "set anchor"
+        case setAnchorOnly = "set exclusive anchor"
+        case evaluate = "evaluate"
+    }
+
+    case certificateTrust(stage: TrustStage, code: Int)
+
     var isTransportInterruption: Bool {
         [.offline, .noInternet, .hostNotFound, .connectionFailed, .timedOut].contains(self)
     }
@@ -48,7 +57,8 @@ enum VPSFailure: LocalizedError, Equatable {
     // Do not retry TLS denials automatically. Once the connection is repaired,
     // a user may explicitly check the same job ID without resending the message.
     var canCheckExistingTask: Bool {
-        isResumable || [.certificateMismatch, .certificateUntrusted, .tlsFailed, .atsBlocked, .unauthorized].contains(self)
+        if case .certificateTrust = self { return true }
+        return isResumable || [.certificateMismatch, .certificateUntrusted, .tlsFailed, .atsBlocked, .unauthorized].contains(self)
     }
 
     static func network(_ code: URLError.Code) -> Self {
@@ -58,7 +68,7 @@ enum VPSFailure: LocalizedError, Equatable {
         case .cannotConnectToHost: return .connectionFailed
         case .timedOut: return .timedOut
         case .serverCertificateHasBadDate, .serverCertificateUntrusted, .serverCertificateHasUnknownRoot,
-             .serverCertificateNotYetValid: return .certificateUntrusted
+             .serverCertificateNotYetValid: return .certificateTrust(stage: .system, code: code.rawValue)
         case .secureConnectionFailed, .clientCertificateRejected, .clientCertificateRequired: return .tlsFailed
         case .appTransportSecurityRequiresSecureConnection: return .atsBlocked
         default: return .offline
@@ -71,6 +81,9 @@ enum VPSFailure: LocalizedError, Equatable {
         case .unauthorized: return "The VPS rejected the connection token. Import the current private connection file from your server."
         case .certificateMismatch: return "The VPS certificate does not match the saved SHA-256 fingerprint. Verify the certificate on your server before importing new settings."
         case .certificateUntrusted: return "The VPS certificate could not be verified. Check its validity dates and that it covers the saved IP address or hostname."
+        case .certificateTrust(let stage, let code):
+            let pinStatus = stage == .system ? "iOS rejected the TLS certificate before a successful Nexus trust check." : "The SHA-256 fingerprint matched, but iOS rejected certificate trust."
+            return "\(pinStatus) Diagnostic: \(stage.rawValue), code \(code)."
         case .tlsFailed: return "A secure connection to the VPS could not be established. Check TLS on the saved address and port."
         case .atsBlocked: return "iOS App Transport Security blocked the VPS connection. Check the HTTPS address and TLS configuration."
         case .healthEndpointMissing: return "The VPS health endpoint was not found (HTTP 404). Check the saved address and the relay configuration."
@@ -117,10 +130,20 @@ private final class VPSPin: NSObject, URLSessionDelegate, URLSessionTaskDelegate
             refuse(.certificateMismatch, completion: completionHandler)
             return
         }
-        guard SecTrustSetAnchorCertificates(trust, [leaf] as CFArray) == errSecSuccess,
-              SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess,
-              SecTrustEvaluateWithError(trust, nil) else {
-            refuse(.certificateUntrusted, completion: completionHandler)
+        let anchorStatus = SecTrustSetAnchorCertificates(trust, [leaf] as CFArray)
+        guard anchorStatus == errSecSuccess else {
+            refuse(.certificateTrust(stage: .setAnchor, code: Int(anchorStatus)), completion: completionHandler)
+            return
+        }
+        let exclusiveStatus = SecTrustSetAnchorCertificatesOnly(trust, true)
+        guard exclusiveStatus == errSecSuccess else {
+            refuse(.certificateTrust(stage: .setAnchorOnly, code: Int(exclusiveStatus)), completion: completionHandler)
+            return
+        }
+        var evaluationError: CFError?
+        guard SecTrustEvaluateWithError(trust, &evaluationError) else {
+            refuse(.certificateTrust(stage: .evaluate, code: evaluationError.map { CFErrorGetCode($0) } ?? Int(errSecNotTrusted)),
+                   completion: completionHandler)
             return
         }
         completionHandler(.useCredential, URLCredential(trust: trust))
