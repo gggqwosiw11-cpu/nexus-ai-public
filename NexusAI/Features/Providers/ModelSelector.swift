@@ -20,19 +20,19 @@ struct ModelSelector: View {
     private var canChooseRoute: Bool { currentProvider == .openAI || currentProvider == .gemini }
 
     private var routeBinding: Binding<String> {
-        Binding(get: { currentProviderUsesVPS ? "vps" : "api" }, set: chooseRoute)
+        Binding(get: {
+            guard currentProvider == model.draftProvider else { return "" }
+            if currentProviderUsesVPS { return "vps" }
+            return model.draftHybridRoute == nil && !model.usesChatGPTPlan && !model.billingMismatch ? "api" : ""
+        }, set: chooseRoute)
     }
 
     private func chooseRoute(_ route: String) {
         guard canChooseRoute, model.activeGeneration == nil else { return }
         if route == "vps" {
             model.selectModel(provider: currentProvider, id: "auto", route: .vps)
-        } else {
-            if currentProvider == .openAI { model.chooseOpenAIBilling(.apiKey) }
-            let catalog = model.catalog(for: currentProvider, openAIBilling: .apiKey)
-            let preferred = currentProvider == model.preferences.provider ? model.preferences.model : ""
-            let id = catalog.first(where: { $0.id == preferred })?.id ?? catalog.first?.id ?? ""
-            model.selectModel(provider: currentProvider, id: id)
+        } else if route == "api" {
+            model.selectDirectModel(provider: currentProvider)
         }
     }
 
@@ -179,12 +179,11 @@ struct ModelSelector: View {
     }
 
     private func modelRow(_ option: AIModel) -> some View {
-        let selected = model.draftHybridRoute == nil && !model.billingMismatch &&
+        let selected = model.draftHybridRoute == nil && !model.usesChatGPTPlan && !model.billingMismatch &&
             model.draftProvider == option.provider && model.draftModel == option.id
         return HStack(spacing: 4) {
             Button {
-                if option.provider == .openAI { model.chooseOpenAIBilling(.apiKey) }
-                model.selectModel(provider: option.provider, id: option.id)
+                model.selectDirectModel(provider: option.provider, id: option.id)
                 dismiss()
             } label: {
                 HStack(spacing: 8) {

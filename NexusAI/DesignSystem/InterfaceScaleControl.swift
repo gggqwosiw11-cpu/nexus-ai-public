@@ -7,25 +7,27 @@ struct InterfaceScaleControl: View {
     private var percent: Int { model.preferences.effectiveInterfaceScale }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: style.metric(3)) {
+        VStack(alignment: .leading, spacing: style.metric(5)) {
             GlassValueLabel(
                 title: Text("Interface Scale").workspaceFont(.subheadline, weight: .semibold),
-                value: Text("\(percent)%").workspaceFont(.footnote).monospacedDigit()
+                value: Text("\(percent)%").workspaceFont(.subheadline, weight: .medium)
+                    .monospacedDigit()
+                    .foregroundStyle(style.secondary)
                     .accessibilityIdentifier("interfaceScaleValue")
             )
-            HStack(spacing: style.metric(4)) {
-                GlassIconButton(symbol: "minus", label: "Decrease interface scale", quiet: true) {
+            HStack(spacing: style.metric(6)) {
+                GlassIconButton(symbol: "minus", label: "Decrease interface scale", quiet: false) {
                     model.setInterfaceScale(percent - InterfaceScale.step)
                 }
                 .disabled(percent == InterfaceScale.minimum)
                 .accessibilityIdentifier("decreaseInterfaceScale")
                 Slider(value: Binding(get: { Double(percent) }, set: { model.setInterfaceScale(Int($0.rounded())) }),
                        in: Double(InterfaceScale.minimum)...Double(InterfaceScale.maximum), step: Double(InterfaceScale.step))
-                    .frame(minHeight: 44)
+                    .frame(minHeight: style.control)
                     .accessibilityLabel("Interface Scale")
                     .accessibilityValue(Text("\(percent)%"))
                     .accessibilityIdentifier("interfaceScaleSlider")
-                GlassIconButton(symbol: "plus", label: "Increase interface scale", quiet: true) {
+                GlassIconButton(symbol: "plus", label: "Increase interface scale", quiet: false) {
                     model.setInterfaceScale(percent + InterfaceScale.step)
                 }
                 .disabled(percent == InterfaceScale.maximum)

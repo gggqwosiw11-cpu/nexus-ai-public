@@ -79,9 +79,11 @@ struct HTTPProviderTransport: ProviderTransport {
     private let planUsage: Bool
     private let planDiagnostics: PlanDiagnostics?
     private let checksOpenAIStreamBody: Bool
+    private let preserveNetworkErrors: Bool
 
     init(session: URLSession? = nil, planUsage: Bool = false, planDiagnostics: PlanDiagnostics? = nil,
-         checksOpenAIStreamBody: Bool = false) {
+         checksOpenAIStreamBody: Bool = false, preserveNetworkErrors: Bool = false) {
+        self.preserveNetworkErrors = preserveNetworkErrors
         self.planUsage = planUsage
         self.planDiagnostics = planDiagnostics
         self.checksOpenAIStreamBody = checksOpenAIStreamBody || planUsage
@@ -274,7 +276,7 @@ struct HTTPProviderTransport: ProviderTransport {
 
     private func map(_ error: Error) -> Error {
         if Task.isCancelled || (error as? URLError)?.code == .cancelled { return CancellationError() }
-        if error is URLError { return ProviderError.disconnected }
+        if !preserveNetworkErrors, error is URLError { return ProviderError.disconnected }
         return error
     }
 }

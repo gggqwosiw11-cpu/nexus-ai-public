@@ -74,7 +74,7 @@ struct SettingsView: View {
                 .init(id: .dark, label: Text("Dark")), .init(id: .light, label: Text("Light")), .init(id: .system, label: Text("System"))
             ])
             GlassDivider()
-            InterfaceScaleControl(model: model).padding(.vertical, style.metric(5))
+            InterfaceScaleControl(model: model).padding(.vertical, style.metric(8))
         }
     }
 
@@ -95,6 +95,7 @@ struct SettingsView: View {
                     Text("Connect Personal VPS before sending from this route.")
                         .workspaceFont(.caption)
                         .foregroundStyle(style.secondary)
+                        .padding(.bottom, style.metric(6))
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             } else {
@@ -108,16 +109,17 @@ struct SettingsView: View {
             GlassSection(title: "Providers") {
                 ForEach(ProviderID.allCases) { choice in
                     Button { provider = choice } label: {
-                        HStack(spacing: 12) {
-                            ProviderBadge(provider: choice)
+                        HStack(spacing: style.metric(10)) {
+                            ProviderBadge(provider: choice).frame(width: style.metric(32))
                             GlassValueLabel(
                                 title: Text(choice.name).workspaceFont(.subheadline, weight: .semibold),
                                 value: providerStatus(choice).workspaceFont(.caption).foregroundStyle(style.secondary)
                             )
                             Image(systemName: "chevron.right").workspaceFont(.caption2, weight: .semibold)
+                                .frame(width: style.metric(12))
                                 .foregroundStyle(style.secondary).accessibilityHidden(true)
                         }
-                        .frame(minHeight: 52)
+                        .frame(minHeight: style.control)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(GlassPress())
@@ -127,30 +129,36 @@ struct SettingsView: View {
                 GlassDivider()
                 ForEach(model.customProviders) { value in
                     Button { custom = value } label: {
-                        HStack {
-                            Image(systemName: "server.rack").accessibilityHidden(true)
+                        HStack(spacing: style.metric(10)) {
+                            Image(systemName: "server.rack")
+                                .frame(width: style.metric(32)).accessibilityHidden(true)
                             GlassValueLabel(
                                 title: Text(value.name).workspaceFont(.subheadline, weight: .semibold),
                                 value: customStatus(value).workspaceFont(.caption).foregroundStyle(style.secondary)
                             )
-                            Image(systemName: "chevron.right").workspaceFont(.caption2).accessibilityHidden(true)
-                        }.frame(minHeight: 52).contentShape(Rectangle())
+                            Image(systemName: "chevron.right").workspaceFont(.caption2, weight: .semibold)
+                                .frame(width: style.metric(12))
+                                .foregroundStyle(style.secondary).accessibilityHidden(true)
+                        }.frame(minHeight: style.control).contentShape(Rectangle())
                     }.buttonStyle(GlassPress())
                     GlassDivider()
                 }
                 GlassActionRow(title: "Add Custom Provider", symbol: "plus", wrapsTitle: true) { custom = CustomProvider() }
             }
             Text("API usage is billed separately by each provider.")
-                .workspaceFont(.caption).foregroundStyle(style.secondary).padding(.leading, 5)
+                .workspaceFont(.caption).foregroundStyle(style.secondary).padding(.horizontal, style.metric(14))
         }
     }
 
     private var vpsSection: some View {
         GlassSection(title: "Personal VPS") {
-            Text(model.vpsConfigured ? "Connected · ChatGPT and Gemini" : "Connect your own VPS to use ChatGPT and Gemini through your web accounts.")
+            Text(model.vpsConfigured ? "VPS configured · Test connection" : "Connect your own VPS to use ChatGPT and Gemini through your web accounts.")
                 .workspaceFont(.subheadline)
                 .foregroundStyle(style.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, style.metric(8))
                 .frame(maxWidth: .infinity, alignment: .leading)
+            GlassDivider()
             GlassActionRow(title: model.vpsConfigured ? "VPS connection" : "Set up VPS", symbol: "server.rack", wrapsTitle: true) {
                 showVPSSettings = true
             }
@@ -245,7 +253,7 @@ struct SettingsView: View {
     }
 
     private func detail(_ title: LocalizedStringKey, value: String) -> some View {
-        GlassValueLabel(title: Text(title), value: Text(value).foregroundStyle(style.secondary))
+        GlassValueLabel(title: Text(title), value: Text(value).monospacedDigit().foregroundStyle(style.secondary))
             .workspaceFont(.subheadline)
             .frame(minHeight: style.control)
             .accessibilityElement(children: .combine)
@@ -286,7 +294,7 @@ private struct ProviderSettingsView: View {
 
     private var connectionSection: some View {
         GlassSection(title: provider == .openAI ? "API key · API billing" : "Connection") {
-            HStack(spacing: 12) {
+            HStack(spacing: style.metric(10)) {
                 ProviderBadge(provider: provider)
                 if model.checkingProviders.contains(provider) {
                     ProgressView().controlSize(.small)
@@ -303,7 +311,7 @@ private struct ProviderSettingsView: View {
                 }
             }
             .workspaceFont(.subheadline, weight: .semibold)
-            .padding(.vertical, 10)
+            .padding(.vertical, style.metric(8))
             GlassTextField(symbol: "key") {
                 SecureField("API key", text: $key, prompt: Text("API key").foregroundColor(style.secondary))
                     .textInputAutocapitalization(.never)

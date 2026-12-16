@@ -1,6 +1,7 @@
 import Foundation
 import CryptoKit
 import Security
+import OSLog
 
 struct VPSConnection: Codable {
     var endpoint: String
@@ -36,19 +37,48 @@ enum VPSFailure: LocalizedError, Equatable {
     case setup, unauthorized, offline, login, changed, interrupted, invalid
     case jobMissing, invalidAttachment, uploadTooLarge, rejected(Int), temporarilyUnavailable, stillProcessing
 
-    var isResumable: Bool { self == .offline || self == .temporarilyUnavailable || self == .interrupted || self == .stillProcessing }
+    case certificateMismatch, certificateUntrusted, tlsFailed, noInternet, hostNotFound, connectionFailed, timedOut, atsBlocked, healthEndpointMissing
+
+    var isTransportInterruption: Bool {
+        [.offline, .noInternet, .hostNotFound, .connectionFailed, .timedOut].contains(self)
+    }
+
+    var isResumable: Bool { isTransportInterruption || self == .temporarilyUnavailable || self == .interrupted || self == .stillProcessing }
+
+    static func network(_ code: URLError.Code) -> Self {
+        switch code {
+        case .notConnectedToInternet: return .noInternet
+        case .cannotFindHost, .dnsLookupFailed: return .hostNotFound
+        case .cannotConnectToHost: return .connectionFailed
+        case .timedOut: return .timedOut
+        case .serverCertificateHasBadDate, .serverCertificateUntrusted, .serverCertificateHasUnknownRoot,
+             .serverCertificateNotYetValid: return .certificateUntrusted
+        case .secureConnectionFailed, .clientCertificateRejected, .clientCertificateRequired: return .tlsFailed
+        case .appTransportSecurityRequiresSecureConnection: return .atsBlocked
+        default: return .offline
+        }
+    }
 
     var errorDescription: String? {
         switch self {
         case .setup: return "Configure the VPS connection first."
-        case .unauthorized: return "Check your VPS connection file."
+        case .unauthorized: return "The VPS rejected the connection token. Import the current private connection file from your server."
+        case .certificateMismatch: return "The VPS certificate does not match the saved SHA-256 fingerprint. Verify the certificate on your server before importing new settings."
+        case .certificateUntrusted: return "The VPS certificate could not be verified. Check its validity dates and that it covers the saved IP address or hostname."
+        case .tlsFailed: return "A secure connection to the VPS could not be established. Check TLS on the saved address and port."
+        case .atsBlocked: return "iOS App Transport Security blocked the VPS connection. Check the HTTPS address and TLS configuration."
+        case .healthEndpointMissing: return "The VPS health endpoint was not found (HTTP 404). Check the saved address and the relay configuration."
+        case .noInternet: return "This device is offline. Reconnect to Wi-Fi or cellular data and try again."
+        case .hostNotFound: return "The VPS hostname could not be resolved. Check the saved address."
+        case .connectionFailed: return "The device could not connect to the VPS address and port. Check that the server is listening and the port is reachable."
+        case .timedOut: return "The VPS connection timed out. Check the network and whether the HTTPS port is reachable."
         case .offline: return "Could not connect to your VPS. Check your internet connection and VPS settings."
         case .temporarilyUnavailable: return "The VPS is temporarily unavailable. Try checking the task again."
         case .invalidAttachment: return "The VPS could not use this attachment. Try another image or file."
         case .uploadTooLarge: return "The VPS rejected the upload because it was too large. Try a smaller file or fewer attachments."
         case .rejected(let status): return "The VPS rejected the request (HTTP \(status))."
         case .jobMissing: return "No task was found on the VPS. Send the message again if needed."
-        case .login: return "Sign in on the VPS browser or complete the site's verification."
+        case .login: return "The selected provider on your VPS requires sign-in or verification. Check the provider setup before retrying."
         case .changed: return "The website did not confirm the response. Check the conversation on the VPS before retrying."
         case .interrupted: return "Couldn't confirm the VPS task. Check the existing task before sending again."
         case .stillProcessing: return "The VPS accepted this message but has not finished yet. Check the existing task without sending it again."
@@ -59,18 +89,32 @@ enum VPSFailure: LocalizedError, Equatable {
 
 private final class VPSPin: NSObject, URLSessionDelegate, URLSessionTaskDelegate {
     let fingerprint: String
+    private let lock = NSLock()
+    private var rejection: VPSFailure?
+    var rejectedTrust: VPSFailure? { lock.withLock { rejection } }
     init(_ fingerprint: String) { self.fingerprint = fingerprint.lowercased() }
+
+    private func refuse(_ failure: VPSFailure, completion: (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        lock.withLock { rejection = failure }
+        completion(.cancelAuthenticationChallenge, nil)
+    }
 
     func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
                     completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
               let trust = challenge.protectionSpace.serverTrust,
-              let leaf = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first,
-              SHA256.hash(data: SecCertificateCopyData(leaf) as Data).map({ String(format: "%02x", $0) }).joined() == fingerprint,
-              SecTrustSetAnchorCertificates(trust, [leaf] as CFArray) == errSecSuccess,
+              let leaf = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first else {
+            refuse(.tlsFailed, completion: completionHandler)
+            return
+        }
+        guard SHA256.hash(data: SecCertificateCopyData(leaf) as Data).map({ String(format: "%02x", $0) }).joined() == fingerprint else {
+            refuse(.certificateMismatch, completion: completionHandler)
+            return
+        }
+        guard SecTrustSetAnchorCertificates(trust, [leaf] as CFArray) == errSecSuccess,
               SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess,
               SecTrustEvaluateWithError(trust, nil) else {
-            completionHandler(.cancelAuthenticationChallenge, nil)
+            refuse(.certificateUntrusted, completion: completionHandler)
             return
         }
         completionHandler(.useCredential, URLCredential(trust: trust))
@@ -108,6 +152,8 @@ struct VPSDocument: Identifiable {
 struct VPSClient {
     let config: VPSConnection
     let transport: any ProviderTransport
+    private static let diagnostics = Logger(subsystem: "io.github.gggqwosiw11cpu.nexusai", category: "VPS")
+    private let pin: VPSPin?
     private let sleep: @Sendable (Duration) async throws -> Void
     private let pendingWait: Duration
     private static let retryDelays: [Duration] = [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(12)]
@@ -118,20 +164,23 @@ struct VPSClient {
         self.config = config
         self.sleep = sleep
         self.pendingWait = pendingWait
-        if let transport { self.transport = transport; return }
+        if let transport { self.transport = transport; self.pin = nil; return }
+        let pin = VPSPin(config.fingerprint)
+        self.pin = pin
         let options = URLSessionConfiguration.ephemeral
         options.urlCredentialStorage = nil
         options.httpShouldSetCookies = false
         options.urlCache = nil
         options.timeoutIntervalForRequest = 30
         options.timeoutIntervalForResource = 180
-        let session = URLSession(configuration: options, delegate: VPSPin(config.fingerprint), delegateQueue: nil)
-        self.transport = HTTPProviderTransport(session: session)
+        let session = URLSession(configuration: options, delegate: pin, delegateQueue: nil)
+        self.transport = HTTPProviderTransport(session: session, preserveNetworkErrors: true)
     }
 
     func call(_ path: String, method: String = "GET", body: JSONObject? = nil) async throws -> JSONObject {
         guard let base = config.baseURL else { throw VPSFailure.setup }
         try Task.checkCancellation()
+        if let rejection = pin?.rejectedTrust { throw rejection }
         var request = URLRequest(url: base.appendingPathComponent("v1/" + path),
                                  cachePolicy: .reloadIgnoringLocalCacheData,
                                  timeoutInterval: method == "PUT" ? 90 : 20)
@@ -147,7 +196,7 @@ struct VPSClient {
             // URLSession can also cancel a request after a TLS challenge is refused.
             // That must not be interpreted by the workspace as the user pressing Stop.
             if Task.isCancelled { throw CancellationError() }
-            throw VPSFailure.offline
+            throw pin?.rejectedTrust ?? VPSFailure.offline
         }
         catch let error as ProviderError {
             switch error {
@@ -157,11 +206,15 @@ struct VPSClient {
             case .invalidImage, .incompatibleImages: throw VPSFailure.invalidAttachment
             case .imageTooLarge, .rejected(413): throw VPSFailure.uploadTooLarge
             case .rejected(404) where path.hasPrefix("jobs/"): throw VPSFailure.jobMissing
+            case .rejected(404) where path == "health": throw VPSFailure.healthEndpointMissing
             case .rejected(let status): throw VPSFailure.rejected(status)
             default: throw VPSFailure.invalid
             }
         }
-        catch is URLError { throw VPSFailure.offline }
+        catch let error as URLError {
+            Self.diagnostics.error("VPS URLSession failure code: \(error.errorCode, privacy: .public)")
+            throw pin?.rejectedTrust ?? VPSFailure.network(error.code)
+        }
         catch { throw VPSFailure.invalid }
     }
 
@@ -224,9 +277,9 @@ struct VPSClient {
         do {
             let submitted = try await call(path, method: "PUT", body: body)
             if let state = submitted["status"] as? String, Self.jobStates.contains(state) { return submitted }
-        } catch let failure as VPSFailure where failure == .offline || failure == .temporarilyUnavailable ||
+        } catch let failure as VPSFailure where failure.isTransportInterruption || failure == .temporarilyUnavailable ||
                                                    failure == .invalid || failure == .rejected(409) {
-            mayReplay = failure == .offline || failure == .temporarilyUnavailable
+            mayReplay = failure.isTransportInterruption || failure == .temporarilyUnavailable
         }
         do {
             // Recover a response lost after the VPS already accepted the job, without re-sending.
@@ -249,7 +302,10 @@ struct VPSClient {
                 waitingForRegistration = false
                 try await sleep(.seconds(2)) // Grant a delayed registration one extra read.
             } catch let failure as VPSFailure where failure.isResumable {
-                guard retries < Self.retryDelays.count else { throw VPSFailure.interrupted }
+                guard retries < Self.retryDelays.count else {
+                    if failure.isTransportInterruption, failure != .offline { throw failure }
+                    throw VPSFailure.interrupted
+                }
                 try await sleep(Self.retryDelays[retries])
                 retries += 1
             }

@@ -289,6 +289,28 @@ final class WorkspaceModel: ObservableObject {
         selectModel(provider: provider, id: modelID(for: provider, preferred: preferences.model))
     }
 
+    /// Called only by an explicit API/model selection. Browsing providers never changes the active route.
+    func selectDirectModel(provider: ProviderID, id: String? = nil) {
+        guard generation == nil else { return }
+        let catalog = catalog(for: provider, openAIBilling: .apiKey)
+        let chatModels = catalog.filter { !$0.isImageGenerationModel }
+        let preferred = [
+            draftProvider == provider && draftHybridRoute == nil && !usesChatGPTPlan ? draftModel : nil,
+            conversations.first {
+                $0.provider == provider && $0.hybridRoute == nil &&
+                    (provider != .openAI || $0.effectiveOpenAIBilling == .apiKey)
+            }?.model,
+            preferences.provider == provider ? preferences.model : nil
+        ].compactMap { $0 }
+        let nextID = id ?? preferred.first { candidate in chatModels.contains { $0.id == candidate } }
+            ?? chatModels.first?.id ?? ""
+        if provider == .openAI && openAIBilling != .apiKey {
+            chooseOpenAIBilling(.apiKey)
+            guard openAIBilling == .apiKey else { return }
+        }
+        selectModel(provider: provider, id: nextID)
+    }
+
     func selectModel(provider: ProviderID, id: String, route: HybridRoute? = nil, name: String? = nil) {
         guard generation == nil else { return }
         guard route != .official(.gemini), route != .vps || provider != .anthropic else { return }
@@ -1054,13 +1076,7 @@ extension WorkspaceModel {
                 let failure = error as? VPSFailure
                 let resumable = failure?.isResumable == true
                 result.status = resumable ? .interrupted : .failed
-                if failure == .stillProcessing {
-                    result.generationError = failure?.localizedDescription
-                } else {
-                    result.generationError = resumable
-                        ? "The connection was interrupted. Check the existing task without sending the message again."
-                        : error.localizedDescription
-                }
+                result.generationError = error.localizedDescription
             }
             await finishReply(result, media: media, in: chat.id)
         }
