@@ -170,6 +170,10 @@ private final class DirectRouteFixture: AIProvider {
     }
 
     func sendMessage(_ request: ChatRequest, key: String, emit: (GenerationEvent) -> Void) async throws {
+        try await streamMessage(request, key: key, emit: emit)
+    }
+
+    func streamMessage(_ request: ChatRequest, key: String, emit: (GenerationEvent) -> Void) async throws {
         keys.append(key)
         XCTAssertEqual(request.model.id, "chat-fixture")
         emit(.text("Direct fixture reply"))
