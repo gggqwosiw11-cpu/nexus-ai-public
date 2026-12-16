@@ -74,6 +74,23 @@ final class VPSRecoveryTests: XCTestCase {
         XCTAssertEqual(exhausted.methods, Array(repeating: "GET", count: 6))
     }
 
+    func testNetworkAndTLSFailuresHaveDistinctDiagnoses() throws {
+        let errors: [(URLError.Code, VPSFailure, Bool)] = [
+            (.notConnectedToInternet, .noInternet, true), (.dnsLookupFailed, .hostNotFound, true),
+            (.cannotConnectToHost, .connectionFailed, true), (.timedOut, .timedOut, true),
+            (.secureConnectionFailed, .tlsFailed, false),
+            (.appTransportSecurityRequiresSecureConnection, .tlsFailed, false),
+            (.serverCertificateHasBadDate, .certificateUntrusted, false)
+        ]
+        for (code, expected, resumable) in errors {
+            let failure = VPSFailure.network(code)
+            XCTAssertEqual(failure, expected)
+            XCTAssertEqual(failure.isResumable, resumable)
+            XCTAssertNotEqual(failure.errorDescription, VPSFailure.offline.errorDescription)
+        }
+        XCTAssertFalse(VPSFailure.certificateMismatch.isResumable)
+    }
+
     func testHardRejectionsAreNotReportedAsLostNetworkOrRetried() async throws {
         let expected: [(ProviderError, VPSFailure)] = [
             (.unauthorized, .unauthorized), (.invalidImage, .invalidAttachment),
