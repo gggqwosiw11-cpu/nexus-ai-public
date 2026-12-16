@@ -45,6 +45,12 @@ enum VPSFailure: LocalizedError, Equatable {
 
     var isResumable: Bool { isTransportInterruption || self == .temporarilyUnavailable || self == .interrupted || self == .stillProcessing }
 
+    // Do not retry TLS denials automatically. Once the connection is repaired,
+    // a user may explicitly check the same job ID without resending the message.
+    var canCheckExistingTask: Bool {
+        isResumable || [.certificateMismatch, .certificateUntrusted, .tlsFailed, .atsBlocked, .unauthorized].contains(self)
+    }
+
     static func network(_ code: URLError.Code) -> Self {
         switch code {
         case .notConnectedToInternet: return .noInternet

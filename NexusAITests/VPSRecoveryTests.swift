@@ -91,6 +91,15 @@ final class VPSRecoveryTests: XCTestCase {
         XCTAssertFalse(VPSFailure.certificateMismatch.isResumable)
     }
 
+    func testTLSAndTokenRejectionsAllowManualReadOnlyRecoveryButNeverAutoRetry() {
+        let failures: [VPSFailure] = [.certificateMismatch, .certificateUntrusted, .tlsFailed, .atsBlocked, .unauthorized]
+        for failure in failures {
+            XCTAssertTrue(failure.canCheckExistingTask)
+            XCTAssertFalse(failure.isResumable)
+        }
+        XCTAssertFalse(VPSFailure.jobMissing.canCheckExistingTask)
+    }
+
     func testHardRejectionsAreNotReportedAsLostNetworkOrRetried() async throws {
         let expected: [(ProviderError, VPSFailure)] = [
             (.unauthorized, .unauthorized), (.invalidImage, .invalidAttachment),

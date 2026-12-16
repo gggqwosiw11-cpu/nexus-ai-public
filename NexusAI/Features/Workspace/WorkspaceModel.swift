@@ -1074,7 +1074,7 @@ extension WorkspaceModel {
                 Task { _ = try? await client.call("jobs/" + assistant.id.uuidString, method: "DELETE") }
             } catch {
                 let failure = error as? VPSFailure
-                let resumable = failure?.isResumable == true
+                let resumable = failure?.canCheckExistingTask == true
                 result.status = resumable ? .interrupted : .failed
                 result.generationError = error.localizedDescription
             }
