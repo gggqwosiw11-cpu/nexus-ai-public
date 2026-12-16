@@ -39,7 +39,7 @@ struct CustomProviderEditor: View {
 
     var body: some View {
         GlassSettingsPage(title: existing ? Text("Edit Custom Provider") : Text("Add Custom Provider"),
-                          scrollID: "customProviderSettingsContent", spacing: 16) {
+                          scrollID: "customProviderSettingsContent") {
             Group {
                 connection
                 modelFields
@@ -84,10 +84,14 @@ struct CustomProviderEditor: View {
             field("API Key", symbol: "key") {
                 SecureField("API Key", text: $key).textInputAutocapitalization(.never).autocorrectionDisabled()
             }
+            GlassDivider()
             GlassSelector(title: "API Protocol", selection: $draft.apiProtocol,
                           options: CustomProtocol.allCases.map { GlassChoice(id: $0, label: Text($0.title)) })
+            GlassDivider()
             GlassToggle(title: "Enabled", isOn: $draft.enabled)
+            GlassDivider()
             GlassActionRow(title: "Test Connection", symbol: "checkmark.shield", wrapsTitle: true) { runTest(generation: false) }
+            GlassDivider()
             GlassActionRow(title: "Test Default Model", symbol: "bolt", wrapsTitle: true) { confirmTest = true }
                 .disabled(draft.defaultModel.isEmpty)
             if busy { ProgressView("Testing provider") }
@@ -108,6 +112,7 @@ struct CustomProviderEditor: View {
             GlassActionRow(title: "Add Model", symbol: "plus", wrapsTitle: true) { addModel() }
                 .disabled(newModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             if !draft.models.isEmpty {
+                GlassDivider()
                 GlassSelector(title: "Default model", selection: $draft.defaultModel, options: draft.models.map {
                     GlassChoice(id: $0.id, label: Text($0.id))
                 })

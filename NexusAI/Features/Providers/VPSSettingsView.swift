@@ -12,12 +12,17 @@ struct VPSSettingsView: View {
     @State private var removing = false
 
     var body: some View {
-        GlassSettingsPage(title: Text("VPS"), scrollID: "vpsSettingsContent", spacing: 16) {
+        GlassSettingsPage(title: Text("VPS"), scrollID: "vpsSettingsContent") {
                 Group {
                     GlassSection(title: "ChatGPT and Gemini") {
                         Text(model.vpsConfigured ? "VPS configured" : "Import the private connection file from your server.")
                             .workspaceFont(.subheadline)
+                            .foregroundStyle(style.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.vertical, style.metric(8))
+                        GlassDivider()
                         GlassActionRow(title: "Import connection file", symbol: "folder", wrapsTitle: true) { importing = true }
+                        GlassDivider()
                         ViewThatFits(in: .horizontal) {
                             HStack(spacing: style.metric(8)) {
                                 pasteHint.fixedSize(horizontal: true, vertical: false)
@@ -28,7 +33,7 @@ struct VPSSettingsView: View {
                                 pasteConnection
                             }
                         }
-                        .padding(.vertical, style.metric(5))
+                        .padding(.vertical, style.metric(8))
                     }
                     if let connection = config {
                         GlassSection(title: "HTTPS address") {
@@ -38,11 +43,17 @@ struct VPSSettingsView: View {
                                     set: { config?.endpoint = $0; saved = false }
                                 )).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                             }
-                            Text("Certificate SHA-256").workspaceFont(.caption)
-                            Text(verbatim: connection.fingerprint)
-                                .workspaceFont(.caption, design: .monospaced).textSelection(.enabled)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .accessibilityIdentifier("vpsCertificateFingerprint")
+                            .padding(.vertical, style.metric(7))
+                            GlassDivider()
+                            VStack(alignment: .leading, spacing: style.metric(4)) {
+                                Text("Certificate SHA-256").workspaceFont(.caption, weight: .semibold)
+                                Text(verbatim: connection.fingerprint)
+                                    .workspaceFont(.caption, design: .monospaced).textSelection(.enabled)
+                                    .foregroundStyle(style.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .accessibilityIdentifier("vpsCertificateFingerprint")
+                            }
+                            .padding(.vertical, style.metric(8))
                         }
                         GlassButton(title: "Test and save", symbol: "checkmark", prominent: true) {
                             save(connection)
@@ -50,8 +61,8 @@ struct VPSSettingsView: View {
                         .disabled(connection.baseURL == nil)
                     }
                     if busy { ProgressView() }
-                    if saved { Text("Server verified").foregroundStyle(style.secondary) }
-                    if let error { Text(error).foregroundStyle(style.errorText) }
+                    if saved { Text("Server verified").workspaceFont(.subheadline).foregroundStyle(style.secondary) }
+                    if let error { Text(error).workspaceFont(.subheadline).foregroundStyle(style.errorText) }
                     Text("Nexus sends messages and supported attachments over HTTPS to your VPS. Model access depends on the provider set up there. API keys stay on this device.")
                         .workspaceFont(.footnote).foregroundStyle(style.secondary)
                     if model.vpsConfigured {

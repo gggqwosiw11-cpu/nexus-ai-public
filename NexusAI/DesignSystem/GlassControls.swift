@@ -135,16 +135,17 @@ struct GlassValueLabel<Title: View, Value: View>: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 0) {
                 title.fixedSize(horizontal: true, vertical: false)
-                Spacer(minLength: 8)
+                Spacer(minLength: style.metric(10))
                 value.fixedSize(horizontal: true, vertical: false)
             }
             VStack(alignment: .leading, spacing: style.metric(3)) {
-                title
-                value
+                title.multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                value.multilineTextAlignment(.trailing)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
             }
-            .multilineTextAlignment(.leading)
             .lineLimit(3)
             .truncationMode(.middle)
             .padding(.vertical, style.metric(5))
@@ -352,6 +353,7 @@ struct GlassSettingsPage<Content: View>: View {
                 VStack(alignment: .leading, spacing: style.metric(spacing)) { content }
                     .frame(maxWidth: GlassSettingsMetrics.contentWidth)
                     .padding(.horizontal, style.gutter)
+                    .workspaceFont(.subheadline)
                     .padding(.top, style.metric(9))
                     .padding(.bottom, style.metric(25))
                     .frame(maxWidth: .infinity)
@@ -368,13 +370,13 @@ struct GlassSection<Content: View>: View {
     @Environment(\.workspaceStyle) private var style
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: style.metric(7)) {
             Text(title)
-                .tracking(0.65)
+                .tracking(0.4)
                 .workspaceFont(.caption, weight: .semibold)
                 .foregroundStyle(style.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 5)
+                .padding(.horizontal, style.metric(14))
                 .accessibilityAddTraits(.isHeader)
             GlassCard { content }
         }
