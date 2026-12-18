@@ -41,6 +41,7 @@ enum VPSFailure: LocalizedError, Equatable {
 
     enum TrustStage: String {
         case system = "URLSession"
+        case create = "create trust"
         case setAnchor = "set anchor"
         case setAnchorOnly = "set exclusive anchor"
         case evaluate = "evaluate"
@@ -107,11 +108,15 @@ enum VPSFailure: LocalizedError, Equatable {
 }
 
 private final class VPSPin: NSObject, URLSessionDelegate, URLSessionTaskDelegate {
-    let fingerprint: String
+    private let fingerprint: String
+    private let host: String
     private let lock = NSLock()
     private var rejection: VPSFailure?
     var rejectedTrust: VPSFailure? { lock.withLock { rejection } }
-    init(_ fingerprint: String) { self.fingerprint = fingerprint.lowercased() }
+    init(_ connection: VPSConnection) {
+        fingerprint = connection.fingerprint.lowercased()
+        host = connection.baseURL?.host(percentEncoded: false) ?? ""
+    }
 
     private func refuse(_ failure: VPSFailure, completion: (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         lock.withLock { rejection = failure }
@@ -121,13 +126,23 @@ private final class VPSPin: NSObject, URLSessionDelegate, URLSessionTaskDelegate
     func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
                     completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
-              let trust = challenge.protectionSpace.serverTrust,
-              let leaf = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first else {
+              !host.isEmpty,
+              let peer = challenge.protectionSpace.serverTrust,
+              let leaf = (SecTrustCopyCertificateChain(peer) as? [SecCertificate])?.first else {
             refuse(.tlsFailed, completion: completionHandler)
             return
         }
         guard SHA256.hash(data: SecCertificateCopyData(leaf) as Data).map({ String(format: "%02x", $0) }).joined() == fingerprint else {
             refuse(.certificateMismatch, completion: completionHandler)
+            return
+        }
+        // The challenge may already carry a failed system evaluation. Build a
+        // new server policy for the configured peer, including its IP SAN.
+        let policy = SecPolicyCreateSSL(true, host as CFString)
+        var candidate: SecTrust?
+        let status = SecTrustCreateWithCertificates(leaf, policy, &candidate)
+        guard status == errSecSuccess, let trust = candidate else {
+            refuse(.certificateTrust(stage: .create, code: Int(status)), completion: completionHandler)
             return
         }
         let anchorStatus = SecTrustSetAnchorCertificates(trust, [leaf] as CFArray)
@@ -194,7 +209,7 @@ struct VPSClient {
         self.sleep = sleep
         self.pendingWait = pendingWait
         if let transport { self.transport = transport; self.pin = nil; return }
-        let pin = VPSPin(config.fingerprint)
+        let pin = VPSPin(config)
         self.pin = pin
         let options = URLSessionConfiguration.ephemeral
         options.urlCredentialStorage = nil
