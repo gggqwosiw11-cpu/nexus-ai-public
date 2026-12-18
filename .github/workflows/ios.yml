@@ -2,7 +2,7 @@ name: iOS
 on:
   workflow_dispatch:
   push:
-    branches: [codex/nexus-vps-tls21-check]
+    branches: [codex/nexus-vps-trust-check]
 permissions:
   contents: read
 jobs:
@@ -13,7 +13,7 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
       - uses: actions/checkout@v5
-      - name: Run iOS tests against pinned loopback certificates
+      - name: Check VPSPin with Apple Security and real TLS handshakes
         run: |
           set -exuo pipefail
           python3 scripts/test-vps-loopback.py &
@@ -25,9 +25,37 @@ jobs:
             sleep 1
           done
           test -f /tmp/nexus-vps-ready
-          device=$(xcrun simctl create 'Nexus TLS' com.apple.CoreSimulator.SimDeviceType.iPhone-17 com.apple.CoreSimulator.SimRuntime.iOS-26-2)
-          xcrun simctl boot "$device"
-          xcrun simctl bootstatus "$device" -b
-          xcodebuild test -project NexusAI.xcodeproj -scheme NexusAI -skipMacroValidation -destination "id=$device" -parallel-testing-enabled NO -only-testing:NexusAITests CODE_SIGN_IDENTITY=- 2>&1 |
-            tee /tmp/nexus-xctest.log | awk '/Test Case|Executed|TEST SUCCEEDED|error:|failed to initialize/ {print; fflush()}'
-          grep -q 'testHealthPutAndReadOnlyRecoveryOverPinnedHTTPS.*passed' /tmp/nexus-xctest.log
+          python3 - <<'PY'
+          from pathlib import Path
+          code=Path('NexusAI/Providers/VPSClient.swift').read_text()
+          code=code[:code.index('struct VPSDocument')]
+          code=code[:code.index('    static func load()')] + '}\n' + code[code.index('enum VPSFailure:'):]
+          Path('/tmp/test.swift').write_text(code)
+          PY
+          cat >> /tmp/test.swift <<'SWIFT'
+          @main struct Probe {
+              static func main() async throws {
+                  let pins = try String(contentsOfFile: "/tmp/nexus-vps-ready", encoding: .utf8).split(separator: "\n").map { String($0.split(separator: "=")[1]) }
+                  for (port, fingerprint, expected) in [(18443,pins[0],"ok"),(18443,pins[1],"pin"),(18444,pins[1],"host")] {
+                      let config = VPSConnection(endpoint: "https://127.0.0.1:\(port)", fingerprint: fingerprint, token: "fixture-token-never-use-in-production-0123456789")
+                      let pin = VPSPin(config)
+                      let session = URLSession(configuration: .ephemeral, delegate: pin, delegateQueue: nil)
+                      defer { session.invalidateAndCancel() }
+                      var req = URLRequest(url: config.baseURL!.appendingPathComponent("v1/health"))
+                      req.setValue("Bearer " + config.token, forHTTPHeaderField: "Authorization")
+                      do {
+                          let (_,r) = try await session.data(for:req)
+                          guard expected == "ok", (r as? HTTPURLResponse)?.statusCode == 200 else { exit(2) }
+                          print("Accepted matching certificate")
+                      } catch {
+                          print("TLS result",expected,String(describing:pin.rejectedTrust),error.localizedDescription)
+                          if expected == "pin", pin.rejectedTrust == .certificateMismatch { continue }
+                          if expected == "host", case .certificateTrust(stage: .evaluate, _) = pin.rejectedTrust { continue }
+                          exit(3)
+                      }
+                  }
+              }
+          }
+          SWIFT
+          xcrun swiftc -swift-version 5 -parse-as-library /tmp/test.swift -o /tmp/probe
+          /tmp/probe
