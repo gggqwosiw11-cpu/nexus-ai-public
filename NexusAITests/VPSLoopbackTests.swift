@@ -1,7 +1,7 @@
 import XCTest
 @testable import NexusAI
 
-/// Real URLSession/TLS coverage. The companion script starts the disposable HTTPS fixture
+/// Real TLS coverage. The companion script starts the disposable HTTPS fixture
 /// and inserts temporary leaf fingerprints before xcodebuild test.
 final class VPSLoopbackTests: XCTestCase {
     private let token = "fixture-token-never-use-in-production-0123456789"
@@ -25,6 +25,20 @@ final class VPSLoopbackTests: XCTestCase {
         let recovered = try await client.call("jobs/" + id.uuidString)
         XCTAssertEqual(recovered["status"] as? String, "done")
         XCTAssertEqual(recovered["text"] as? String, "fixture response")
+    }
+
+    func testUnrecognizedJobRemainsMissingAndWrongTokenIsRejected() async throws {
+        guard fingerprint.count == 64 else { throw XCTSkip("Run scripts/test-vps-loopback.py") }
+        let client = VPSClient(VPSConnection(endpoint: endpoint, fingerprint: fingerprint, token: token))
+        do {
+            _ = try await client.call("jobs/" + UUID().uuidString)
+            XCTFail("Unknown task must not be created by a status request")
+        } catch { XCTAssertEqual(error as? VPSFailure, .jobMissing) }
+        let invalid = VPSClient(VPSConnection(endpoint: endpoint, fingerprint: fingerprint, token: token + "-invalid"))
+        do {
+            _ = try await invalid.call("health")
+            XCTFail("Wrong credentials must fail")
+        } catch { XCTAssertEqual(error as? VPSFailure, .unauthorized) }
     }
 
     func testWrongPinIsRejectedBeforeRequest() async throws {

@@ -261,7 +261,11 @@ struct HTTPProviderTransport: ProviderTransport {
                 status: http.statusCode, code: code, requestID: http.value(forHTTPHeaderField: "x-request-id")
             )
         }
-        switch http.statusCode {
+        try Self.checkStatus(http.statusCode, body: body)
+    }
+
+    static func checkStatus(_ status: Int, body: Data) throws {
+        switch status {
         case 200...299: return
         case 401, 403: throw ProviderError.unauthorized
         case 429: throw ProviderError.rateLimited
@@ -269,8 +273,8 @@ struct HTTPProviderTransport: ProviderTransport {
         case 400, 413, 415, 422:
             let object = try? decode(body)
             let payload = object?["error"] as? JSONObject
-            throw ProviderError.fromPayload(payload, fallback: .rejected(http.statusCode))
-        default: throw ProviderError.rejected(http.statusCode)
+            throw ProviderError.fromPayload(payload, fallback: .rejected(status))
+        default: throw ProviderError.rejected(status)
         }
     }
 
