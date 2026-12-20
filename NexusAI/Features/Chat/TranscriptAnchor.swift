@@ -31,6 +31,7 @@ struct ReplyScrollRange: Equatable {
 /// A non-interactive marker behind the final row of the existing SwiftUI scroll view.
 struct TranscriptAnchor: UIViewRepresentable {
     let id: UUID
+    let viewportHeight: CGFloat
     let generating: Bool
     let complete: Bool
     let enabled: Bool
@@ -74,6 +75,7 @@ struct TranscriptAnchor: UIViewRepresentable {
             if !next.enabled || !next.complete { reading = false }
             if !reading { stop() }
             else if next.paused { pause() }
+            if previous?.viewportHeight != next.viewportHeight { align() }
             scheduleLayout()
         }
 
@@ -110,9 +112,14 @@ struct TranscriptAnchor: UIViewRepresentable {
             }
             boundsObservation = scroll.observe(\.bounds, options: [.old, .new]) { [weak self] view, change in
                 if change.oldValue?.size != change.newValue?.size {
+                    // Keep the keyboard transaction, then reconcile SwiftUI's restored offset.
                     self?.align()
+                    self?.scheduleLayout()
                 } else if view.isDragging || view.isDecelerating {
                     self?.userMoved(view)
+                } else if let self, self.following, !self.reading, !view.isTracking,
+                          abs(self.maxOffset(view) - view.contentOffset.y) > 1 {
+                    self.scheduleLayout()
                 }
             }
         }

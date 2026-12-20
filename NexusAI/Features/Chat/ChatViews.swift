@@ -30,7 +30,8 @@ struct TranscriptView: View {
                         row(last, width: width)
                             .id(last.id)
                             .background {
-                                TranscriptAnchor(id: last.id, generating: last.status == .generating,
+                                TranscriptAnchor(id: last.id, viewportHeight: viewport.size.height,
+                                    generating: last.status == .generating,
                                     complete: last.role == .assistant && last.status == .complete,
                                     enabled: model.preferences.autoScrollReply == true && !reduceMotion && !voiceOver,
                                     paused: obscured, jump: jump, detached: $detached)
