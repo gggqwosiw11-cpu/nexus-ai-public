@@ -102,7 +102,12 @@ final class ChatMotionUITests: XCTestCase {
         let moves = NSPredicate { _, _ in row.frame.minY < initialY - 5 }
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: moves, object: row)], timeout: 6), .completed)
         XCTAssertFalse(app.staticTexts["loop"].isHittable)
-        capture("53-loop", app)
+        // The transcript is continuously moving. Capture the display directly
+        // so XCTest need not wait for a stable application accessibility tree.
+        let reading = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        reading.name = "53-loop"
+        reading.lifetime = .keepAlways
+        add(reading)
         app.buttons["chatSettings"].tap()
         let toggle = app.buttons["autoScrollReply"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 6))
