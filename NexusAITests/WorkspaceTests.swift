@@ -104,6 +104,8 @@ final class WorkspaceTests: XCTestCase {
         model.setAutoSendPhotos(true)
         var settings = model.preferences
         settings.autoScrollReply = true
+        settings.autoScrollSpeed = 42
+        settings.autoScrollPasses = 4
         model.updatePreferences(settings)
         let image = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { _ in }
         let photo = try ImagePreparation.prepare(image, name: "Camera")
@@ -153,6 +155,8 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(restored.preferences.customSystemPrompts, [preset])
         XCTAssertEqual(restored.preferences.autoSendPhotos, true)
         XCTAssertEqual(restored.preferences.autoScrollReply, true)
+        XCTAssertEqual(restored.preferences.effectiveScrollSpeed, 42)
+        XCTAssertEqual(restored.preferences.effectiveScrollPasses, 4)
     }
 
     func testCameraZoomSliderMapsAndClampsEachHardwareRange() {

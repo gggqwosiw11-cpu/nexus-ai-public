@@ -13,7 +13,7 @@ struct AdaptiveMarkdown: View {
                 switch block {
                 case .markdown(let source):
                     if !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        MarkdownView(text: source, config: config)
+                        CachedMarkdown(text: source, config: config)
                     }
                 case .table(let table):
                     tableView(table)
@@ -196,5 +196,46 @@ struct AdaptiveMarkdown: View {
         if line.trimmingCharacters(in: .whitespaces).hasPrefix("|") { output.removeFirst() }
         if output.last == "", line.trimmingCharacters(in: .whitespaces).hasSuffix("|") { output.removeLast() }
         return !output.isEmpty ? output : nil
+    }
+}
+
+/// Reuse laid-out text when a LazyVStack row comes back on screen.
+private struct CachedMarkdown: View {
+    private final class Entry {
+        let config: MarkdownRenderConfig
+        let document: RenderableDocument
+        init(_ config: MarkdownRenderConfig, _ document: RenderableDocument) {
+            self.config = config
+            self.document = document
+        }
+    }
+
+    private static let cache: NSCache<NSString, Entry> = {
+        let cache = NSCache<NSString, Entry>()
+        cache.countLimit = 96
+        cache.totalCostLimit = 2 * 1024 * 1024 // Source bytes, prior to rendering.
+        return cache
+    }()
+
+    let text: String
+    let config: MarkdownRenderConfig
+    @State private var document: RenderableDocument?
+
+    var body: some View {
+        let entry = Self.cache.object(forKey: text as NSString)
+        let hit = entry?.config == config ? entry?.document : nil
+        DocumentView(renderableDocument: hit ?? document ?? .empty, config: config)
+            .task(id: Request(text: text, config: config)) {
+                if let hit { document = hit; return }
+                let parsed = await MarkdownParserImpl().parse(text: text, config: config)
+                guard !Task.isCancelled else { return }
+                Self.cache.setObject(Entry(config, parsed), forKey: text as NSString, cost: text.utf8.count)
+                document = parsed
+            }
+    }
+
+    private struct Request: Equatable {
+        let text: String
+        let config: MarkdownRenderConfig
     }
 }

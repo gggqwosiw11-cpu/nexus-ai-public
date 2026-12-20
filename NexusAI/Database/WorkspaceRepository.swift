@@ -91,14 +91,20 @@ final class WorkspaceRepository {
     }
 
     func messages(in id: UUID) throws -> [Message] {
-        let request = NSFetchRequest<NSManagedObject>(entityName: "Message")
+        // A chat reads every saved payload. Fetch the column in one query instead
+        // of faulting managed objects in batches while the drawer is closing.
+        let request = NSFetchRequest<NSDictionary>(entityName: "Message")
+        request.resultType = .dictionaryResultType
+        request.propertiesToFetch = ["payload"]
         request.predicate = NSPredicate(format: "conversation.id == %@", argumentArray: [id as NSUUID])
         request.sortDescriptors = [
             NSSortDescriptor(key: "date", ascending: true),
             NSSortDescriptor(key: "id", ascending: true)
         ]
-        request.fetchBatchSize = 40
-        return try context.fetch(request).map { try read(Message.self, from: $0) }
+        return try context.fetch(request).map {
+            guard let data = $0["payload"] as? Data else { throw WorkspaceError.missingRecord }
+            return try decoder.decode(Message.self, from: data)
+        }
     }
 
     func projects() throws -> [Project] {

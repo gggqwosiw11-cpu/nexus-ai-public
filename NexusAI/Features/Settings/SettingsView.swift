@@ -86,13 +86,6 @@ struct SettingsView: View {
             GlassDivider()
             GlassToggle(title: "Haptics", isOn: binding(\.haptics)).workspaceFont(.subheadline)
             GlassDivider()
-            GlassToggle(title: "Auto-scroll response", isOn: Binding(
-                get: { model.preferences.autoScrollReply == true },
-                set: { binding(\.autoScrollReply).wrappedValue = $0 }
-            ))
-            .workspaceFont(.subheadline)
-            .accessibilityIdentifier("autoScrollReply")
-            GlassDivider()
             GlassSelector(title: "Default provider", selection: defaultProvider, options: defaultProviderChoices)
                 .accessibilityIdentifier("defaultChatProvider")
             GlassDivider()
@@ -371,6 +364,7 @@ struct ConversationSettingsSheet: View {
         GlassSheet(title: Text("Chat settings")) {
             ScrollView {
                 VStack(spacing: 14) {
+                    autoScrollSection
                     GlassSection(title: "System Prompt") {
                         if let preset = editing {
                             editor(preset)
@@ -411,6 +405,59 @@ struct ConversationSettingsSheet: View {
             }
         }
         .workspaceErrors(model)
+    }
+
+    private var autoScrollSection: some View {
+        GlassSection(title: "Auto-scroll response") {
+            GlassToggle(title: "Enable auto-scroll", isOn: Binding(
+                get: { model.preferences.autoScrollReply == true },
+                set: { binding(\.autoScrollReply).wrappedValue = $0 }
+            ))
+            .workspaceFont(.subheadline)
+            .accessibilityIdentifier("autoScrollReply")
+
+            if model.preferences.autoScrollReply == true {
+                GlassDivider()
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("Scroll speed").workspaceFont(.subheadline)
+                        Spacer()
+                        Text("\(model.preferences.effectiveScrollSpeed) pt/s")
+                            .workspaceFont(.subheadline).monospacedDigit().foregroundStyle(style.secondary)
+                    }
+                    Slider(value: Binding(
+                        get: { Double(model.preferences.effectiveScrollSpeed) },
+                        set: { binding(\.autoScrollSpeed).wrappedValue = Int(($0 / 6).rounded()) * 6 }
+                    ), in: 12...72, step: 6)
+                    .accessibilityLabel("Scroll speed")
+                    .accessibilityIdentifier("autoScrollSpeed")
+                }
+                GlassDivider()
+                Stepper(value: Binding(
+                    get: { model.preferences.effectiveScrollPasses },
+                    set: { binding(\.autoScrollPasses).wrappedValue = $0 }
+                ), in: 0...99) {
+                    HStack {
+                        Text("Passes").workspaceFont(.subheadline)
+                        Spacer()
+                        Text(model.preferences.effectiveScrollPasses == 0 ? String(localized: "Unlimited") : "\(model.preferences.effectiveScrollPasses)")
+                            .workspaceFont(.subheadline).monospacedDigit().foregroundStyle(style.secondary)
+                    }
+                }
+                .accessibilityIdentifier("autoScrollPasses")
+                Text("Wait 5 seconds at the end of each pass.")
+                    .workspaceFont(.footnote).foregroundStyle(style.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    private func binding<Value>(_ key: WritableKeyPath<Preferences, Value>) -> Binding<Value> {
+        Binding(get: { model.preferences[keyPath: key] }, set: { value in
+            var updated = model.preferences
+            updated[keyPath: key] = value
+            model.updatePreferences(updated)
+        })
     }
 
     private var presetList: some View {

@@ -203,8 +203,14 @@ private struct WorkspaceRoot: View {
             try storage.saveTurn(conversation, user: prompt, assistant: explanation, images: photos)
         }
         if ProcessInfo.processInfo.arguments.contains("--ui-testing-table-history") {
-            for index in 1...64 {
-                let date = user.date.addingTimeInterval(Double(index - 66))
+            let count = ProcessInfo.processInfo.arguments.contains("--ui-testing-deep-history") ? 400 : 64
+            for index in 1...count {
+                let date = user.date.addingTimeInterval(Double(index - count - 2))
+                if count > 64 && index.isMultiple(of: 2) {
+                    let reply = Message(role: .assistant, text: "**Earlier reply \(index)**\n\n" + String(repeating: "A longer response with *Markdown*. ", count: 8), date: date)
+                    try storage.saveMessage(reply, in: conversation.id)
+                    continue
+                }
                 try storage.saveMessage(Message(role: .user, text: "Earlier prompt \(index)", date: date), in: conversation.id)
             }
             let table = Message(role: .assistant, text: """

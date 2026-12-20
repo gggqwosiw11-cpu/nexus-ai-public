@@ -201,12 +201,16 @@ struct Preferences: Codable, Equatable {
     var customSystemPrompts: [SystemPromptPreset]? = nil
     var autoSendPhotos: Bool? = nil
     var autoScrollReply: Bool? = nil
+    var autoScrollSpeed: Int? = nil
+    var autoScrollPasses: Int? = nil
     // Keep API preferences when the separate Personal VPS route is selected.
     var defaultHybridRoute: HybridRoute? = nil
     var defaultChatProvider: DefaultChatProvider {
         defaultHybridRoute == .vps ? .chatGPTVPS : .native(provider)
     }
     var effectiveInterfaceScale: Int { InterfaceScale.normalized(interfaceScale ?? 100) }
+    var effectiveScrollSpeed: Int { min(72, max(12, autoScrollSpeed ?? 24)) }
+    var effectiveScrollPasses: Int { min(99, max(0, autoScrollPasses ?? 0)) }
 }
 
 enum InterfaceScale {

@@ -34,7 +34,8 @@ struct TranscriptView: View {
                                     generating: last.status == .generating,
                                     complete: last.role == .assistant && last.status == .complete,
                                     enabled: model.preferences.autoScrollReply == true && !reduceMotion && !voiceOver,
-                                    paused: obscured, jump: jump, detached: $detached)
+                                    speed: model.preferences.effectiveScrollSpeed, passes: model.preferences.effectiveScrollPasses,
+                                    reduceMotion: reduceMotion, paused: obscured, jump: jump, detached: $detached)
                                     .allowsHitTesting(false)
                             }
                     }
@@ -67,10 +68,11 @@ struct TranscriptView: View {
     }
 
     private func row(_ message: Message, width: CGFloat) -> some View {
-        MessageView(message: message, url: model.repository.url, availableWidth: width,
+        MessageView(liveID: message.id == model.response.messageID ? message.id : nil, message: message, url: model.repository.url, availableWidth: width,
                     response: model.response,
                     isGenerating: model.activeGeneration == model.activeConversation?.id && message.status == .generating,
                     checkVPSTask: model.canResumeVPS(message.id) ? { model.resumeVPS(messageID: message.id) } : nil)
+            .equatable()
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
@@ -86,7 +88,14 @@ struct TranscriptKeyboardTarget: View {
     }
 }
 
-private struct MessageView: View {
+private struct MessageView: View, Equatable {
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.message == rhs.message && lhs.availableWidth == rhs.availableWidth &&
+        lhs.isGenerating == rhs.isGenerating && lhs.response === rhs.response &&
+        (lhs.checkVPSTask == nil) == (rhs.checkVPSTask == nil) && lhs.liveID == rhs.liveID
+    }
+
+    let liveID: UUID?
     let message: Message
     let url: (Attachment) -> URL
     let availableWidth: CGFloat

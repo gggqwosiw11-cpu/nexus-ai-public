@@ -136,3 +136,9 @@
 "Turn off file creation" = "Desactivar creación de archivos";
 
 "Auto-scroll response" = "Desplazamiento automático de la respuesta";
+"Enable auto-scroll" = "Activar desplazamiento automático";
+"Scroll speed" = "Velocidad de desplazamiento";
+"Passes" = "Recorridos";
+"Unlimited" = "Sin límite";
+"Wait 5 seconds at the end of each pass." = "Espera 5 segundos al final de cada recorrido.";
+"%lld pt/s" = "%lld pt/s";

@@ -9,3 +9,9 @@
 "Connect Personal VPS before sending from this route." = "Для отправки сообщений подключи Personal VPS.";
 
 "Auto-scroll response" = "Автопрокрутка ответа";
+"Enable auto-scroll" = "Включить автопрокрутку";
+"Scroll speed" = "Скорость прокрутки";
+"Passes" = "Число проходов";
+"Unlimited" = "Без ограничений";
+"Wait 5 seconds at the end of each pass." = "После каждого прохода пауза 5 секунд.";
+"%lld pt/s" = "%lld пт/с";

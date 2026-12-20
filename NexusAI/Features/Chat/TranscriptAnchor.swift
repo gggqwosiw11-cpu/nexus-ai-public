@@ -12,19 +12,43 @@ struct ReplyScrollRange: Equatable {
         guard end - start > 1 else { return nil }
     }
 
-    func elapsed(at offset: CGFloat) -> TimeInterval {
-        let distance = Double(end - start)
-        return min(max(0, Double(offset - start)), distance) / distance * max(1, distance / 24)
-    }
+    var distance: Double { Double(end - start) }
+}
 
-    func offset(elapsed: TimeInterval) -> CGFloat {
-        let distance = Double(end - start)
-        let reading = max(1, distance / 24)
-        let returning = min(3, max(0.65, distance / 650))
-        let phase = elapsed.truncatingRemainder(dividingBy: reading + returning)
-        if phase < reading { return start + (end - start) * CGFloat(phase / reading) }
-        let t = CGFloat((phase - reading) / returning)
-        return end - (end - start) * t * t * (3 - 2 * t)
+/// Keep pass count and hold time independent of changes in viewport or speed.
+struct ReplyPlayback {
+    enum Phase: Equatable { case reading, holding, returning, finished }
+    private(set) var phase: Phase = .reading
+    private(set) var completed = 0
+    private(set) var position: Double = 0
+    private var time: TimeInterval = 0
+
+    mutating func advance(_ dt: TimeInterval, range: ReplyScrollRange, speed: Int, passes: Int) -> CGFloat {
+        let distance = range.distance
+        switch phase {
+        case .reading:
+            position = min(distance, position + dt * Double(speed))
+            if position >= distance {
+                completed += 1
+                phase = .holding
+                time = 0
+            }
+        case .holding:
+            position = distance
+            time += dt
+            if time >= 5 {
+                phase = passes > 0 && completed >= passes ? .finished : .returning
+                time = 0
+            }
+        case .returning:
+            time += dt
+            let t = min(1, time / min(3, max(0.65, distance / 650)))
+            position = distance * (1 - t * t * (3 - 2 * t))
+            if t >= 1 { phase = .reading }
+        case .finished:
+            position = distance
+        }
+        return range.start + CGFloat(position)
     }
 }
 
@@ -35,6 +59,9 @@ struct TranscriptAnchor: UIViewRepresentable {
     let generating: Bool
     let complete: Bool
     let enabled: Bool
+    let speed: Int
+    let passes: Int
+    let reduceMotion: Bool
     let paused: Bool
     let jump: Int
     @Binding var detached: Bool
@@ -56,7 +83,8 @@ struct TranscriptAnchor: UIViewRepresentable {
         private var reading = false
         private var display: CADisplayLink?
         private var interval: ReplyScrollRange?
-        private var elapsed: TimeInterval = 0
+        private var playback = ReplyPlayback()
+        private var jumpStart: (time: CFTimeInterval, y: CGFloat)?
         private var previousTime: CFTimeInterval?
         private var pending = false
 
@@ -73,8 +101,14 @@ struct TranscriptAnchor: UIViewRepresentable {
                 reading = true
             }
             if !next.enabled || !next.complete { reading = false }
-            if !reading { stop() }
-            else if next.paused { pause() }
+            if !reading && jumpStart == nil { stop() }
+            else if next.paused { jumpStart = nil; pause() }
+            if let previous, previous.jump != next.jump, !next.reduceMotion, let scroll {
+                // A tap cancels any remaining deceleration before starting the transition.
+                scroll.setContentOffset(scroll.contentOffset, animated: false)
+                jumpStart = (CACurrentMediaTime(), scroll.contentOffset.y)
+                startDisplay()
+            }
             if previous?.viewportHeight != next.viewportHeight { align() }
             scheduleLayout()
         }
@@ -117,7 +151,7 @@ struct TranscriptAnchor: UIViewRepresentable {
                     self?.scheduleLayout()
                 } else if view.isDragging || view.isDecelerating {
                     self?.userMoved(view)
-                } else if let self, self.following, !self.reading, !view.isTracking,
+                } else if let self, self.following, !self.reading, self.jumpStart == nil, !view.isTracking,
                           abs(self.maxOffset(view) - view.contentOffset.y) > 1 {
                     self.scheduleLayout()
                 }
@@ -138,7 +172,7 @@ struct TranscriptAnchor: UIViewRepresentable {
         }
 
         private func userMoved(_ view: UIScrollView) {
-            if reading { reading = false; stop() }
+            if reading || jumpStart != nil { reading = false; stop() }
             follow(maxOffset(view) - view.contentOffset.y < 12)
         }
 
@@ -156,7 +190,7 @@ struct TranscriptAnchor: UIViewRepresentable {
         }
 
         private func align() {
-            guard let view = scroll, following, !view.isDragging, !view.isDecelerating,
+            guard jumpStart == nil, let view = scroll, following, !view.isDragging, !view.isDecelerating,
                   view.bounds.height > 0, view.contentSize.height > 0 else { return }
             let bottom = maxOffset(view)
             let inset = view.adjustedContentInset
@@ -166,20 +200,12 @@ struct TranscriptAnchor: UIViewRepresentable {
             }
             if reading, let range = ReplyScrollRange(reply: convert(bounds, to: view),
                     viewport: view.bounds.height - inset.top - inset.bottom, topInset: inset.top, maxOffset: bottom) {
-                guard state?.paused == false else { return }
+                guard let state, !state.paused else { return }
                 if interval != range {
-                    if let old = interval {
-                        let progress = max(0, view.contentOffset.y - old.start)
-                        elapsed = range.elapsed(at: range.start + progress)
-                    }
                     interval = range
-                    move(view, to: range.offset(elapsed: elapsed))
+                    move(view, to: playback.advance(0, range: range, speed: state.speed, passes: state.passes))
                 }
-                if display == nil {
-                    let link = CADisplayLink(target: self, selector: #selector(tick))
-                    link.add(to: .main, forMode: .common)
-                    display = link
-                }
+                if playback.phase != .finished { startDisplay() }
             } else {
                 stop()
                 move(view, to: bottom)
@@ -192,12 +218,33 @@ struct TranscriptAnchor: UIViewRepresentable {
             }
         }
 
+        private func startDisplay() {
+            guard display == nil else { return }
+            let link = CADisplayLink(target: self, selector: #selector(tick))
+            if let fps = window?.screen.maximumFramesPerSecond, fps > 60 {
+                link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: Float(fps), preferred: Float(fps))
+            }
+            link.add(to: .main, forMode: .common)
+            display = link
+        }
+
         @objc private func tick(_ link: CADisplayLink) {
-            guard let view = scroll, let interval, window != nil else { stop(); return }
-            defer { previousTime = link.timestamp }
+            guard let view = scroll, let state, window != nil else { stop(); return }
+            let dt = previousTime.map { min(0.1, max(0, link.timestamp - $0)) } ?? 0
+            previousTime = link.timestamp
             guard !view.isTracking, !view.isDragging, !view.isDecelerating else { return }
-            if let previousTime { elapsed += link.timestamp - previousTime }
-            move(view, to: interval.offset(elapsed: elapsed))
+            if let jumpStart {
+                let t = CGFloat(min(1, max(0, (link.targetTimestamp - jumpStart.time) / 0.36)))
+                let bottom = maxOffset(view)
+                let remaining = (1 - t) * (1 - t) * (1 - t)
+                move(view, to: bottom - max(0, bottom - jumpStart.y) * remaining)
+                if t >= 1 { stop(); scheduleLayout() }
+                return
+            }
+            guard let interval else { stop(); return }
+            let y = playback.advance(dt, range: interval, speed: state.speed, passes: state.passes)
+            move(view, to: y)
+            if playback.phase == .finished { pause() }
         }
 
         private func pause() {
@@ -209,7 +256,8 @@ struct TranscriptAnchor: UIViewRepresentable {
         private func stop() {
             pause()
             interval = nil
-            elapsed = 0
+            playback = ReplyPlayback()
+            jumpStart = nil
         }
     }
 }

@@ -2,7 +2,7 @@ name: iOS
 on:
   workflow_dispatch:
   push:
-    branches: [codex/nexus-chat23]
+    branches: [codex/nexus-chat24]
 permissions:
   contents: read
 jobs:
@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        phone: [standard, compact, large]
+        phone: [standard, compact, large, promax14]
     runs-on: macos-26-intel
     timeout-minutes: 55
     env:
@@ -47,6 +47,7 @@ jobs:
           phone=iPhone-17
           if [[ "${{ matrix.phone }}" == compact ]]; then phone=iPhone-SE-3rd-generation; fi
           if [[ "${{ matrix.phone }}" == large ]]; then phone=iPhone-17-Pro-Max; fi
+          if [[ "${{ matrix.phone }}" == promax14 ]]; then phone=iPhone-14-Pro-Max; fi
           NEXUS_DEVICE=$(xcrun simctl create 'Nexus Chat' "com.apple.CoreSimulator.SimDeviceType.$phone" com.apple.CoreSimulator.SimRuntime.iOS-26-2)
           xcrun simctl boot "$NEXUS_DEVICE"
           xcrun simctl bootstatus "$NEXUS_DEVICE" -b
@@ -55,6 +56,7 @@ jobs:
           if [[ "${{ matrix.phone }}" == standard ]]; then
             tests+=(-only-testing:NexusAITests
                    -only-testing:NexusAIUITests/ComposerLayoutUITests/testBlankTranscriptTapPreservesDraftAndSendDismissesKeyboard
+                   -only-testing:NexusAIUITests/WorkspaceUITests/testChatSettingsPreviewsAndSelectsPreset
                    -only-testing:NexusAIUITests/ChatReadabilityUITests
                    -only-testing:NexusAIUITests/WorkspaceUITests/testCameraShowsUnavailableStateOnSimulator
                    -only-testing:NexusAIUITests/WorkspaceUITests/testLargestTextKeepsComposerControlsReachable)
