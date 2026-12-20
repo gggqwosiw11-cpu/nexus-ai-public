@@ -3,13 +3,13 @@ import SwiftStreamingMarkdown
 
 /// Renders ordinary markdown with the pinned renderer and adapts GFM tables to the chat width.
 struct AdaptiveMarkdown: View {
-    let text: String
+    let blocks: [Block]
     let config: MarkdownRenderConfig
     let width: CGFloat
 
     var body: some View {
         VStack(alignment: .leading, spacing: config.blockSpacing) {
-            ForEach(Array(Self.parse(text).enumerated()), id: \.offset) { _, block in
+            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 switch block {
                 case .markdown(let source):
                     if !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -20,8 +20,7 @@ struct AdaptiveMarkdown: View {
                 }
             }
         }
-        .frame(width: width > 0 ? width : nil, alignment: .leading)
-
+        .frame(width: width, alignment: .leading)
     }
 
     private func tableView(_ table: Table) -> some View {
@@ -30,10 +29,10 @@ struct AdaptiveMarkdown: View {
         let minimum = min(90, max(62, font.pointSize * 4.5))
         let extra = max(0, width - minimum * CGFloat(weights.count))
         let total = weights.reduce(0, +)
-        let widths = weights.map { minimum + extra * $0 / total }
-        let stacked = !table.rows.isEmpty && (weights.count > 3 || width < minimum * CGFloat(weights.count))
+        let widths = weights.map { minimum + extra * CGFloat($0 / total) }
+        let stacked = weights.count > 3 || width < minimum * CGFloat(weights.count) || font.pointSize > 22
         return VStack(alignment: .leading, spacing: 0) {
-            if stacked {
+            if stacked && !table.rows.isEmpty {
                 ForEach(table.rows.indices, id: \.self) { index in
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(table.headers.indices, id: \.self) { column in
@@ -59,7 +58,7 @@ struct AdaptiveMarkdown: View {
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("adaptiveMarkdownRow_\(index)")
                 }
-            } else if table.rows.isEmpty {
+            } else if stacked {
                 ForEach(table.headers.indices, id: \.self) { cell(table.headers[$0], header: true).padding(6) }
             } else {
                 row(table.headers, widths: widths, header: true)
@@ -97,28 +96,43 @@ struct AdaptiveMarkdown: View {
     }
 
     private func cell(_ source: String, header: Bool = false) -> some View {
-        let style = config.tableStyle
-        let value = (try? AttributedString(markdown: source, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(source)
-        return Text(value)
-            .font(Font(style.textFonts.normal)).fontWeight(header ? .semibold : nil)
-            .foregroundStyle(header ? style.headerTextColor : style.regularTextColor)
-            .lineLimit(nil).multilineTextAlignment(.leading)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .textSelection(.enabled)
+        TableCell(source: source, header: header, style: config.tableStyle).equatable()
     }
 
-    static func containsTable(_ text: String) -> Bool {
-        text.utf8.contains(124) && text.contains("-") && parse(text).contains { if case .table = $0 { return true }; return false }
+    private struct TableCell: View, Equatable {
+        let source: String
+        let header: Bool
+        let style: MarkdownRenderConfig.MarkdownTableTextStyle
+
+        var body: some View {
+            let value = (try? AttributedString(markdown: source, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+                ?? AttributedString(source)
+            Text(value)
+                .font(Font(style.textFonts.normal)).fontWeight(header ? .semibold : nil)
+                .foregroundStyle(header ? style.headerTextColor : style.regularTextColor)
+                .lineLimit(nil).multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .textSelection(.enabled)
+        }
+    }
+
+    static func tableBlocks(in text: String) -> [Block]? {
+        guard text.utf8.contains(124), text.contains("-") else { return nil }
+        let blocks = parse(text)
+        for case .table in blocks { return blocks }
+        return nil
     }
 
     static func columnWeights(headers: [String], rows: [[String]]) -> [Double] {
         guard !headers.isEmpty else { return [] }
-        return headers.indices.map { index in
-            let size = ([headers[index]] + rows.compactMap { $0[safe: index] }).map { Double($0.count) }.max() ?? 1
-            return min(3, max(1, sqrt(size / 8)))
+        var lengths = headers.map(\.count)
+        for row in rows {
+            for index in row.indices where index < lengths.count {
+                lengths[index] = max(lengths[index], row[index].count)
+            }
         }
+        return lengths.map { min(3, max(1, sqrt(Double($0) / 8))) }
     }
 
     enum Block { case markdown(String), table(Table) }
@@ -180,11 +194,7 @@ struct AdaptiveMarkdown: View {
         if escaped { current.append("\\") }
         output.append(current.trimmingCharacters(in: .whitespaces))
         if line.trimmingCharacters(in: .whitespaces).hasPrefix("|") { output.removeFirst() }
-        if line.trimmingCharacters(in: .whitespaces).hasSuffix("|") { output.removeLast() }
+        if output.last == "", line.trimmingCharacters(in: .whitespaces).hasSuffix("|") { output.removeLast() }
         return !output.isEmpty ? output : nil
     }
-}
-
-private extension Collection {
-    subscript(safe index: Index) -> Element? { indices.contains(index) ? self[index] : nil }
 }

@@ -726,7 +726,7 @@ final class WorkspaceModel: ObservableObject {
     ) {
         activeGeneration = conversation.id
         generationUsesChatGPT = plan
-        response.reset()
+        response.reset(for: assistant.id)
         let agent = agentEnabled && !request.model.isImageGenerationModel && !request.generateFiles
         agentEnabled = false
         generation = Task { await run(adapter, agent: agent, key: key, plan: plan, request: request, conversation: conversation, assistant: assistant) }
@@ -1050,7 +1050,7 @@ extension WorkspaceModel {
 
     private func followVPS(_ client: VPSClient, chat: Conversation, assistant: Message, turn: ChatRequest.Turn?, documents: [VPSDocument] = []) {
         activeGeneration = chat.id
-        response.reset()
+        response.reset(for: assistant.id)
         var result = assistant
         flushPartial = {
             do { try self.repository.saveMessage(result, in: chat.id) }
@@ -1126,7 +1126,12 @@ final class LiveResponse: ObservableObject {
     @Published private(set) var visibleText = ""
     let snapshots = CurrentValueSubject<String, Never>("")
 
-    func reset() { update("") }
+    private(set) var messageID: UUID?
+
+    func reset(for id: UUID) {
+        messageID = id
+        update("")
+    }
     func update(_ text: String) {
         if visibleText != text {
             visibleText = text

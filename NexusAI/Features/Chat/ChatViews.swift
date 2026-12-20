@@ -153,11 +153,12 @@ private struct MessageView: View {
             Text(message.role == .system ? "System" : "Assistant")
                 .workspaceFont(.caption, weight: .semibold)
                 .foregroundStyle(style.secondary)
-            if isGenerating {
-                LiveMessage(response: response, width: max(1, availableWidth - style.metric(8)), creatingMedia: message.metadata["creatingMedia"] == "true")
+            // Preserve the parsed document across the final streaming update.
+            if isGenerating || (message.id == response.messageID && !message.text.isEmpty && response.visibleText == message.text) {
+                LiveMessage(response: response, width: max(1, availableWidth - style.metric(8)), creatingMedia: isGenerating && message.metadata["creatingMedia"] == "true")
             } else if !message.text.isEmpty {
                 if message.role == .assistant {
-                    AdaptiveMarkdown(text: message.text, config: workspaceMarkdown(style, textScale: markdownScale),
+                    AdaptiveMarkdown(blocks: AdaptiveMarkdown.parse(message.text), config: workspaceMarkdown(style, textScale: markdownScale),
                                      width: max(1, availableWidth - style.metric(8)))
                         .id(style.dark)
                         .safeMessageLinks()
@@ -238,8 +239,8 @@ private struct LiveMessage: View {
             }
         } else {
             Group {
-                if AdaptiveMarkdown.containsTable(response.visibleText) {
-                    AdaptiveMarkdown(text: response.visibleText, config: workspaceMarkdown(style, textScale: markdownScale), width: width)
+                if let blocks = AdaptiveMarkdown.tableBlocks(in: response.visibleText) {
+                    AdaptiveMarkdown(blocks: blocks, config: workspaceMarkdown(style, textScale: markdownScale), width: width)
                 } else {
                     StreamedMarkdownView(
                         source: MarkdownUpdates(snapshots: response.snapshots),

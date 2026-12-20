@@ -24,6 +24,15 @@ final class TranscriptScrollTests: XCTestCase {
         }
     }
 
+    func testKeyboardResizeKeepsReadingPositionInsideTheNewBounds() throws {
+        let reply = CGRect(x: 0, y: 1200, width: 360, height: 980)
+        let range = try XCTUnwrap(ReplyScrollRange(reply: reply, viewport: 410, topInset: 0, maxOffset: 1800))
+        XCTAssertEqual(range.offset(elapsed: range.elapsed(at: 1300)), 1300, accuracy: 0.1)
+        XCTAssertEqual(range.offset(elapsed: range.elapsed(at: 1900)), range.end, accuracy: 0.1)
+        let short = try XCTUnwrap(ReplyScrollRange(reply: reply, viewport: 970, topInset: 0, maxOffset: 1800))
+        XCTAssertEqual(short.offset(elapsed: short.elapsed(at: 1205)), 1205, accuracy: 0.1)
+    }
+
     func testShortAndExactlyFittingRepliesNeverMove() {
         for height: CGFloat in [25, 500] {
             XCTAssertNil(ReplyScrollRange(reply: CGRect(x: 0, y: 3200, width: 320, height: height),

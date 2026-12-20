@@ -12,13 +12,18 @@ struct ReplyScrollRange: Equatable {
         guard end - start > 1 else { return nil }
     }
 
+    func elapsed(at offset: CGFloat) -> TimeInterval {
+        let distance = Double(end - start)
+        return min(max(0, Double(offset - start)), distance) / distance * max(1, distance / 24)
+    }
+
     func offset(elapsed: TimeInterval) -> CGFloat {
         let distance = Double(end - start)
         let reading = max(1, distance / 24)
         let returning = min(3, max(0.65, distance / 650))
         let phase = elapsed.truncatingRemainder(dividingBy: reading + returning)
-        if phase < reading { return start + (end - start) * (phase / reading) }
-        let t = (phase - reading) / returning
+        if phase < reading { return start + (end - start) * CGFloat(phase / reading) }
+        let t = CGFloat((phase - reading) / returning)
         return end - (end - start) * t * t * (3 - 2 * t)
     }
 }
@@ -50,7 +55,8 @@ struct TranscriptAnchor: UIViewRepresentable {
         private var reading = false
         private var display: CADisplayLink?
         private var interval: ReplyScrollRange?
-        private var origin: CFTimeInterval?
+        private var elapsed: TimeInterval = 0
+        private var previousTime: CFTimeInterval?
         private var pending = false
 
         func configure(_ next: TranscriptAnchor) {
@@ -59,14 +65,15 @@ struct TranscriptAnchor: UIViewRepresentable {
             state = next
             if previous?.id != next.id || previous?.jump != next.jump {
                 stop()
-                reading = false
+                reading = previous != nil && previous?.id != next.id && next.complete && next.enabled
                 follow(true)
             } else if next.complete && next.enabled && following &&
                         (previous?.generating == true || previous?.enabled == false) {
                 reading = true
             }
             if !next.enabled || !next.complete { reading = false }
-            if next.paused || !reading { stop() }
+            if !reading { stop() }
+            else if next.paused { pause() }
             scheduleLayout()
         }
 
@@ -120,14 +127,11 @@ struct TranscriptAnchor: UIViewRepresentable {
 
         @objc private func dragged(_ gesture: UIPanGestureRecognizer) {
             guard let scroll else { return }
-            if gesture.state == .began {
-                reading = false
-                stop()
-            }
             userMoved(scroll)
         }
 
         private func userMoved(_ view: UIScrollView) {
+            if reading { reading = false; stop() }
             follow(maxOffset(view) - view.contentOffset.y < 12)
         }
 
@@ -157,9 +161,12 @@ struct TranscriptAnchor: UIViewRepresentable {
                     viewport: view.bounds.height - inset.top - inset.bottom, topInset: inset.top, maxOffset: bottom) {
                 guard state?.paused == false else { return }
                 if interval != range {
+                    if let old = interval {
+                        let progress = max(0, view.contentOffset.y - old.start)
+                        elapsed = range.elapsed(at: range.start + progress)
+                    }
                     interval = range
-                    origin = nil
-                    move(view, to: range.start)
+                    move(view, to: range.offset(elapsed: elapsed))
                 }
                 if display == nil {
                     let link = CADisplayLink(target: self, selector: #selector(tick))
@@ -180,16 +187,22 @@ struct TranscriptAnchor: UIViewRepresentable {
 
         @objc private func tick(_ link: CADisplayLink) {
             guard let view = scroll, let interval, window != nil else { stop(); return }
+            defer { previousTime = link.timestamp }
             guard !view.isTracking, !view.isDragging, !view.isDecelerating else { return }
-            if origin == nil { origin = link.timestamp }
-            move(view, to: interval.offset(elapsed: link.timestamp - (origin ?? link.timestamp)))
+            if let previousTime { elapsed += link.timestamp - previousTime }
+            move(view, to: interval.offset(elapsed: elapsed))
+        }
+
+        private func pause() {
+            display?.invalidate()
+            display = nil
+            previousTime = nil
         }
 
         private func stop() {
-            display?.invalidate()
-            display = nil
+            pause()
             interval = nil
-            origin = nil
+            elapsed = 0
         }
     }
 }

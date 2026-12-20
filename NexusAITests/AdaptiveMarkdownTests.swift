@@ -9,7 +9,7 @@ final class AdaptiveMarkdownTests: XCTestCase {
         guard case .table(let table) = blocks[1] else { return XCTFail("Expected table") }
         XCTAssertEqual(table.headers, ["Name", "Details"])
         XCTAssertEqual(table.rows, [["**A**", "`x|y`"]])
-        XCTAssertTrue(AdaptiveMarkdown.containsTable(source))
+        XCTAssertNotNil(AdaptiveMarkdown.tableBlocks(in: source))
     }
 
     func testEscapedPipesAndFenceContentAreNotMistakenForColumnsOrTables() {
@@ -18,8 +18,14 @@ final class AdaptiveMarkdownTests: XCTestCase {
         guard case .table(let table) = blocks.first else { return XCTFail("Expected first table") }
         XCTAssertEqual(table.rows.first, ["left|right", "value"])
         XCTAssertEqual(blocks.count, 2)
-        XCTAssertTrue(AdaptiveMarkdown.containsTable(source))
-        XCTAssertFalse(AdaptiveMarkdown.containsTable("```md\n| X | Y |\n| --- | --- |\n```"))
+        XCTAssertNotNil(AdaptiveMarkdown.tableBlocks(in: source))
+        XCTAssertNil(AdaptiveMarkdown.tableBlocks(in: "```md\n| X | Y |\n| --- | --- |\n```"))
+    }
+
+    func testTrailingEscapedPipeRemainsInTheLastCell() {
+        let blocks = AdaptiveMarkdown.parse("A | B\n--- | ---\nleft | right\\|")
+        guard case .table(let table) = blocks.first else { return XCTFail("Expected table") }
+        XCTAssertEqual(table.rows.first, ["left", "right|"])
     }
 
     func testColumnWeightsGrowForLongerContentAndStayBounded() {
