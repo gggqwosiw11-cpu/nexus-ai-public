@@ -59,7 +59,7 @@ struct WorkspaceView: View {
                 .allowsHitTesting(drawerProgress > 0)
 
                 chatLayout
-                    .frame(width: geometry.size.width, height: geometry.size.height)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     .offset(x: drawerWidth * drawerProgress)
                     .accessibilityHidden(showDrawer || drawerDragOffset != nil || attachmentPanelDraft != nil)
                     .allowsHitTesting(!showDrawer && attachmentPanelDraft == nil)
@@ -185,11 +185,12 @@ struct WorkspaceView: View {
                         .background { TranscriptKeyboardTarget(dismiss: dismissKeyboard) }
                         .transition(.opacity.combined(with: .scale(scale: 0.985)))
                 } else {
-                    TranscriptView(model: model, dismissKeyboard: dismissKeyboard)
+                    TranscriptView(model: model, dismissKeyboard: dismissKeyboard,
+                                   obscured: sheet != nil || showDrawer || attachmentPanelDraft != nil || scenePhase != .active)
                         .transition(.opacity)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
             .clipped()
             .animation(reduceMotion ? nil : GlassTokens.contentMotion, value: model.messages.isEmpty)
 
@@ -205,6 +206,7 @@ struct WorkspaceView: View {
             .padding(.horizontal, style.metric(12))
             .padding(.top, style.metric(5))
             .padding(.bottom, style.metric(4))
+            .layoutPriority(1)
             .opacity(attachmentPanelDraft == nil ? 1 : 0)
         }
     }

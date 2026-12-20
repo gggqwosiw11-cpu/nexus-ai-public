@@ -2,7 +2,7 @@ name: iOS
 on:
   workflow_dispatch:
   push:
-    branches: [codex/nexus-vps-tls22]
+    branches: [codex/nexus-chat23]
 permissions:
   contents: read
 jobs:
@@ -25,14 +25,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        phone: [standard]
+        phone: [standard, compact, large]
     runs-on: macos-26-intel
-    timeout-minutes: 40
+    timeout-minutes: 55
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
       - uses: actions/checkout@v5
-      - name: Test pinned VPS connections and recovery
+      - name: Test transcript, tables, reading and keyboard
         run: |
           set -e
           python3 scripts/test-vps-loopback.py &
@@ -44,10 +44,21 @@ jobs:
             sleep 1
           done
           test -f /tmp/nexus-vps-ready
-          NEXUS_DEVICE=$(xcrun simctl create 'Nexus TLS' com.apple.CoreSimulator.SimDeviceType.iPhone-17 com.apple.CoreSimulator.SimRuntime.iOS-26-2)
+          phone=iPhone-17
+          if [[ "${{ matrix.phone }}" == compact ]]; then phone=iPhone-SE-3rd-generation; fi
+          if [[ "${{ matrix.phone }}" == large ]]; then phone=iPhone-17-Pro-Max; fi
+          NEXUS_DEVICE=$(xcrun simctl create 'Nexus Chat' "com.apple.CoreSimulator.SimDeviceType.$phone" com.apple.CoreSimulator.SimRuntime.iOS-26-2)
           xcrun simctl boot "$NEXUS_DEVICE"
           xcrun simctl bootstatus "$NEXUS_DEVICE" -b
-          tests=(-only-testing:NexusAITests)
+          tests=(-only-testing:NexusAIUITests/ChatMotionUITests
+                 -only-testing:NexusAIUITests/WorkspaceUITests/testLongChatContentStaysAboveComposer)
+          if [[ "${{ matrix.phone }}" == standard ]]; then
+            tests+=(-only-testing:NexusAITests
+                   -only-testing:NexusAIUITests/ComposerLayoutUITests/testBlankTranscriptTapPreservesDraftAndSendDismissesKeyboard
+                   -only-testing:NexusAIUITests/ChatReadabilityUITests
+                   -only-testing:NexusAIUITests/WorkspaceUITests/testCameraShowsUnavailableStateOnSimulator
+                   -only-testing:NexusAIUITests/WorkspaceUITests/testLargestTextKeepsComposerControlsReachable)
+          fi
           set -o pipefail
           xcodebuild test -project NexusAI.xcodeproj -scheme NexusAI -skipMacroValidation             -destination "id=$NEXUS_DEVICE" -parallel-testing-enabled NO             "${tests[@]}" -resultBundlePath build/NexusAI.xcresult CODE_SIGN_IDENTITY=- 2>&1 |
               tee /tmp/nexus-xctest.log | awk '/Test Case|Executed|\*\* TEST|error:|failed to initialize/ {print; fflush()}'

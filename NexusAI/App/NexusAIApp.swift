@@ -202,6 +202,23 @@ private struct WorkspaceRoot: View {
             """#, date: prompt.date.addingTimeInterval(1))
             try storage.saveTurn(conversation, user: prompt, assistant: explanation, images: photos)
         }
+        if ProcessInfo.processInfo.arguments.contains("--ui-testing-table-history") {
+            for index in 1...64 {
+                let date = user.date.addingTimeInterval(Double(index - 66))
+                try storage.saveMessage(Message(role: .user, text: "Earlier prompt \(index)", date: date), in: conversation.id)
+            }
+            let table = Message(role: .assistant, text: """
+            | ID | Description | Count |
+            | --- | --- | --- |
+            | 01 | A long explanation with enough words to wrap across several lines on a compact phone. | 123 |
+            | 02 | ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ | 456 |
+
+            | Day | Name | Location | Time | Guests | Outcome |
+            | --- | --- | --- | --- | --- | --- |
+            | Monday | Emma | Central station | 17:00 | Nine | Final cell |
+            """, date: answer.date.addingTimeInterval(1))
+            try storage.saveMessage(table, in: conversation.id)
+        }
         let modelName = ProcessInfo.processInfo.arguments.contains("--ui-testing-long-model")
             ? "Swift example with an intentionally long model name for compact composer layout"
             : "Swift example"
@@ -215,6 +232,8 @@ private struct WorkspaceRoot: View {
         ]), for: .gemini)
         var preferences = Preferences()
         preferences.lastConversationID = conversation.id
+        if ProcessInfo.processInfo.arguments.contains("--ui-testing-loop") { preferences.autoScrollReply = true }
+        if ProcessInfo.processInfo.arguments.contains("--ui-testing-light-chat") { preferences.appearance = .light }
         try storage.save(preferences)
     }
     #endif
@@ -269,6 +288,13 @@ private struct UITestProvider: AIProvider {
     func sendMessage(_ request: ChatRequest, key: String, emit: (GenerationEvent) -> Void) async throws {
         if fileTest {
             try FileUITestFixture.reply(to: request, emit: emit)
+        } else if ProcessInfo.processInfo.arguments.contains("--ui-testing-long-stream") {
+            let prompt = request.turns.last?.text ?? ""
+            emit(.text("| Step | Details |\n| --- | --- |\n"))
+            for index in 1...32 {
+                try await Task.sleep(for: .milliseconds(65))
+                emit(.text("| \(index) | Response \(prompt) row \(index) |\n"))
+            }
         } else {
             emit(.text("Fixture native reply"))
         }

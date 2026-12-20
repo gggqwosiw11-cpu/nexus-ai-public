@@ -200,6 +200,7 @@ struct Preferences: Codable, Equatable {
     var interfaceScale: Int? = nil
     var customSystemPrompts: [SystemPromptPreset]? = nil
     var autoSendPhotos: Bool? = nil
+    var autoScrollReply: Bool? = nil
     // Keep API preferences when the separate Personal VPS route is selected.
     var defaultHybridRoute: HybridRoute? = nil
     var defaultChatProvider: DefaultChatProvider {

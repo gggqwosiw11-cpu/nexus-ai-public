@@ -7,3 +7,5 @@
 "Default model" = "Модель по умолчанию";
 "Automatic (VPS)" = "Автоматически (VPS)";
 "Connect Personal VPS before sending from this route." = "Для отправки сообщений подключи Personal VPS.";
+
+"Auto-scroll response" = "Автопрокрутка ответа";

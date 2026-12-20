@@ -6,101 +6,71 @@ import UIKit
 struct TranscriptView: View {
     @ObservedObject var model: WorkspaceModel
     let dismissKeyboard: () -> Void
+    let obscured: Bool
     @Environment(\.workspaceStyle) private var style
-    @State private var following = true
-    @State private var viewportHeight: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @State private var detached = false
+    @State private var jump = 0
 
     var body: some View {
-        ScrollViewReader { reader in
-            GeometryReader { viewport in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: style.metric(16)) {
-                        ForEach(model.messages) { message in
-                            MessageView(
-                                message: message, url: model.repository.url,
-                                availableWidth: max(0, viewport.size.width - style.gutter * 2),
-                                response: model.response,
-                                isGenerating: model.activeGeneration == model.activeConversation?.id && message.status == .generating,
-                                checkVPSTask: model.canResumeVPS(message.id) ? {
-                                    model.resumeVPS(messageID: message.id)
-                                } : nil,
-                                mediaLayoutChanged: {
-                                    guard following, message.id == model.messages.last?.id else { return }
-                                    DispatchQueue.main.async { if following { reader.scrollTo("end", anchor: .bottom) } }
-                                }
-                            )
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        if let reply = model.retryablePhotoReply {
-                            GlassButton(title: "Retry photo message", symbol: "arrow.clockwise") {
-                                model.send(retryingPhotoReply: reply)
+        GeometryReader { viewport in
+            let width = max(1, viewport.size.width - style.gutter * 2)
+            ScrollView {
+                VStack(alignment: .leading, spacing: style.metric(16)) {
+                    if model.messages.count > 1 {
+                        LazyVStack(alignment: .leading, spacing: style.metric(16)) {
+                            ForEach(model.messages.dropLast()) { message in
+                                row(message, width: width)
                             }
                         }
-                        Color.clear.frame(height: 1)
-                            .id("end")
+                    }
+                    // Keep the final row measurable even when the previous rows are offscreen.
+                    if let last = model.messages.last {
+                        row(last, width: width)
+                            .id(last.id)
                             .background {
-                                GeometryReader { geometry in
-                                    Color.clear.preference(key: TranscriptEnd.self, value: geometry.frame(in: .named("transcript")).maxY)
-                                }
+                                TranscriptAnchor(id: last.id, generating: last.status == .generating,
+                                    complete: last.role == .assistant && last.status == .complete,
+                                    enabled: model.preferences.autoScrollReply == true && !reduceMotion && !voiceOver,
+                                    paused: obscured, jump: jump, detached: $detached)
+                                    .allowsHitTesting(false)
                             }
                     }
-                    .frame(width: max(0, viewport.size.width - style.gutter * 2), alignment: .leading)
-                    .padding(.horizontal, style.gutter)
-                    .padding(.top, style.metric(14))
-                    .padding(.bottom, style.metric(5))
-                    .frame(minHeight: viewport.size.height, alignment: .top)
-                    .background { TranscriptKeyboardTarget(dismiss: dismissKeyboard) }
-                }
-                .coordinateSpace(name: "transcript")
-                .accessibilityIdentifier("transcriptViewport")
-                .background {
-                    GeometryReader { geometry in
-                        Color.clear
-                            .onAppear { viewportHeight = geometry.size.height; reader.scrollTo("end", anchor: .bottom) }
-                            .onChange(of: geometry.size.height) { height in
-                                viewportHeight = height
-                                if following { reader.scrollTo("end", anchor: .bottom) }
-                            }
-                    }
-                }
-                .scrollDismissesKeyboard(.interactively)
-                .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { value in
-                    if value.translation.height > 15 { following = false }
-                })
-                .onPreferenceChange(TranscriptEnd.self) { offset in
-                    if let offset, offset <= viewportHeight + 20 { following = true }
-                }
-                .onReceive(model.response.$visibleText) { _ in
-                    if following && model.activeGeneration == model.activeConversation?.id {
-                        DispatchQueue.main.async { if following { reader.scrollTo("end", anchor: .bottom) } }
-                    }
-                }
-                .onChange(of: model.messages.count) { _ in
-                    if following {
-                        DispatchQueue.main.async { reader.scrollTo("end", anchor: .bottom) }
-                    }
-                }
-                .onChange(of: model.activeGeneration) { _ in
-                    if following {
-                        DispatchQueue.main.async { if following { reader.scrollTo("end", anchor: .bottom) } }
-                    }
-                }
-                .onChange(of: model.activeConversation?.id) { _ in
-                    following = true
-                    DispatchQueue.main.async { reader.scrollTo("end", anchor: .bottom) }
-                }
-                .overlay(alignment: .bottomTrailing) {
-                    if !following {
-                        GlassIconButton(symbol: "arrow.down", label: "Jump to latest message") {
-                            following = true
-                            reader.scrollTo("end", anchor: .bottom)
+                    if let reply = model.retryablePhotoReply {
+                        GlassButton(title: "Retry photo message", symbol: "arrow.clockwise") {
+                            model.send(retryingPhotoReply: reply)
                         }
-                        .background { GlassSurface(material: .clear, radius: style.control / 2) }
-                        .padding(12)
                     }
+                }
+                .frame(width: width, alignment: .leading)
+                .padding(.horizontal, style.gutter)
+                .padding(.top, style.metric(14))
+                .padding(.bottom, style.metric(5))
+                .frame(minHeight: viewport.size.height, alignment: .top)
+                .background { TranscriptKeyboardTarget(dismiss: dismissKeyboard) }
+            }
+            .accessibilityIdentifier("transcriptViewport")
+            .scrollDismissesKeyboard(.interactively)
+            .overlay(alignment: .bottomTrailing) {
+                if detached {
+                    GlassIconButton(symbol: "arrow.down", label: "Jump to latest message") {
+                        jump += 1
+                    }
+                    .background { GlassSurface(material: .clear, radius: style.control / 2) }
+                    .padding(12)
                 }
             }
         }
+        .id(model.activeConversation?.id)
+    }
+
+    private func row(_ message: Message, width: CGFloat) -> some View {
+        MessageView(message: message, url: model.repository.url, availableWidth: width,
+                    response: model.response,
+                    isGenerating: model.activeGeneration == model.activeConversation?.id && message.status == .generating,
+                    checkVPSTask: model.canResumeVPS(message.id) ? { model.resumeVPS(messageID: message.id) } : nil)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -115,13 +85,6 @@ struct TranscriptKeyboardTarget: View {
     }
 }
 
-private struct TranscriptEnd: PreferenceKey {
-    static var defaultValue: CGFloat? { nil }
-    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
-        value = nextValue() ?? value
-    }
-}
-
 private struct MessageView: View {
     let message: Message
     let url: (Attachment) -> URL
@@ -129,7 +92,6 @@ private struct MessageView: View {
     let response: LiveResponse
     let isGenerating: Bool
     let checkVPSTask: (() -> Void)?
-    let mediaLayoutChanged: () -> Void
     @Environment(\.workspaceStyle) private var style
     @ScaledMetric(relativeTo: .body) private var markdownScale: CGFloat = 1
     @State private var preview: Attachment?
@@ -192,10 +154,11 @@ private struct MessageView: View {
                 .workspaceFont(.caption, weight: .semibold)
                 .foregroundStyle(style.secondary)
             if isGenerating {
-                LiveMessage(response: response, creatingMedia: message.metadata["creatingMedia"] == "true")
+                LiveMessage(response: response, width: max(1, availableWidth - style.metric(8)), creatingMedia: message.metadata["creatingMedia"] == "true")
             } else if !message.text.isEmpty {
                 if message.role == .assistant {
-                    MarkdownView(text: message.text, config: workspaceMarkdown(style, textScale: markdownScale))
+                    AdaptiveMarkdown(text: message.text, config: workspaceMarkdown(style, textScale: markdownScale),
+                                     width: max(1, availableWidth - style.metric(8)))
                         .id(style.dark)
                         .safeMessageLinks()
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -230,7 +193,7 @@ private struct MessageView: View {
                 if item.isImage {
                     Button { imagePreview = item } label: {
                         MessageImageThumbnail(url: url(item), maxWidth: max(1, availableWidth - style.metric(8)),
-                                              maxHeight: style.metric(420), onReady: mediaLayoutChanged)
+                                              maxHeight: style.metric(420))
                             .frame(minWidth: 44, minHeight: 44)
                             .contentShape(Rectangle())
                     }
@@ -260,6 +223,7 @@ private struct MessageView: View {
 
 private struct LiveMessage: View {
     @ObservedObject var response: LiveResponse
+    let width: CGFloat
     let creatingMedia: Bool
     @Environment(\.workspaceStyle) private var style
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -273,13 +237,19 @@ private struct LiveMessage: View {
                     .workspaceFont(.caption).foregroundStyle(style.secondary)
             }
         } else {
-            StreamedMarkdownView(
-                source: MarkdownUpdates(snapshots: response.snapshots),
-                config: workspaceMarkdown(style, textScale: markdownScale, animate: !reduceMotion)
-            )
-                .id(style.dark)
-                .safeMessageLinks()
-                .frame(maxWidth: .infinity, alignment: .leading)
+            Group {
+                if AdaptiveMarkdown.containsTable(response.visibleText) {
+                    AdaptiveMarkdown(text: response.visibleText, config: workspaceMarkdown(style, textScale: markdownScale), width: width)
+                } else {
+                    StreamedMarkdownView(
+                        source: MarkdownUpdates(snapshots: response.snapshots),
+                        config: workspaceMarkdown(style, textScale: markdownScale, animate: !reduceMotion)
+                    )
+                }
+            }
+            .id(style.dark)
+            .safeMessageLinks()
+            .frame(maxWidth: .infinity, alignment: .leading)
             if creatingMedia {
                 ProgressView("Generating attachment")
                     .controlSize(.small)

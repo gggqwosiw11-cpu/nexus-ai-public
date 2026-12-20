@@ -51,7 +51,6 @@ struct MessageImageThumbnail: View {
     let url: URL
     let maxWidth: CGFloat
     let maxHeight: CGFloat
-    let onReady: () -> Void
     @Environment(\.workspaceStyle) private var style
     @State private var image: UIImage?
     @State private var unavailable = false
@@ -85,7 +84,6 @@ struct MessageImageThumbnail: View {
             guard !Task.isCancelled else { return }
             image = result
             unavailable = result == nil
-            onReady()
         }
     }
 }

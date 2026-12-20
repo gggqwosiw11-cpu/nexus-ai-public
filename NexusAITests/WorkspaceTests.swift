@@ -102,6 +102,9 @@ final class WorkspaceTests: XCTestCase {
         model.saveSystemPromptPresets([preset])
         model.setSystemPromptPreset(preset.id)
         model.setAutoSendPhotos(true)
+        var settings = model.preferences
+        settings.autoScrollReply = true
+        model.updatePreferences(settings)
         let image = UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { _ in }
         let photo = try ImagePreparation.prepare(image, name: "Camera")
         let session = model.draftSessionID
@@ -149,10 +152,12 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(restored.conversationSettings.systemPromptPresetID, preset.id)
         XCTAssertEqual(restored.preferences.customSystemPrompts, [preset])
         XCTAssertEqual(restored.preferences.autoSendPhotos, true)
+        XCTAssertEqual(restored.preferences.autoScrollReply, true)
     }
 
     func testCameraZoomSliderMapsAndClampsEachHardwareRange() {
         let ultraWide = CameraZoomRange(minimum: 1, maximum: 16, wideFactor: 2)
+        XCTAssertEqual(ultraWide.initialFactor / ultraWide.wideFactor, 0.5)
         XCTAssertTrue(ultraWide.canAdjust)
         XCTAssertEqual(ultraWide.factor(at: 0) / ultraWide.wideFactor, 0.5)
         XCTAssertEqual(ultraWide.factor(at: 0.5), 4, accuracy: 0.001)
@@ -161,6 +166,7 @@ final class WorkspaceTests: XCTestCase {
         XCTAssertEqual(ultraWide.factor(at: 2), 16)
         XCTAssertEqual(ultraWide.position(for: 90), 1)
         let front = CameraZoomRange(minimum: 1, maximum: 4, wideFactor: 1)
+        XCTAssertEqual(front.initialFactor, 1)
         XCTAssertEqual(front.factor(at: 0.5), 2, accuracy: 0.001)
         XCTAssertFalse(CameraZoomRange(minimum: 1, maximum: 1, wideFactor: 1).canAdjust)
     }

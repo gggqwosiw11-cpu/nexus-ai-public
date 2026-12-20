@@ -1,0 +1,101 @@
+import XCTest
+
+final class ChatMotionUITests: XCTestCase {
+    private func launch(_ flags: String...) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments += ["--ui-testing", "--ui-testing-chat", "--ui-testing-native-send",
+                                "-AppleLanguages", "(en)"] + flags
+        app.launch()
+        XCTAssertTrue(app.scrollViews["transcriptViewport"].waitForExistence(timeout: 15))
+        return app
+    }
+
+    private func visible(_ text: String, in app: XCUIApplication) -> XCUIElement {
+        let cell = app.staticTexts.matching(NSPredicate(format: "label == %@", text)).firstMatch
+        let condition = NSPredicate { _, _ in cell.exists && cell.isHittable }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: condition, object: cell)], timeout: 12),
+                       .completed, "Expected visible text \(text)")
+        return cell
+    }
+
+    private func input(_ app: XCUIApplication) -> XCUIElement {
+        let field = app.textFields["messageInput"].firstMatch
+        return field.exists ? field : app.textViews["messageInput"].firstMatch
+    }
+
+    private func capture(_ name: String, _ app: XCUIApplication) {
+        let photo = XCTAttachment(screenshot: app.screenshot())
+        photo.name = name
+        photo.lifetime = .keepAlways
+        add(photo)
+    }
+
+    func testWideTablesAndLongCellsOpenAtEndAboveKeyboard() {
+        let app = launch("--ui-testing-table-history", "--ui-testing-light-chat")
+        let view = app.scrollViews["transcriptViewport"]
+        let last = visible("Final cell", in: app)
+        let long = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'A long explanation'")).firstMatch
+        XCTAssertTrue(long.waitForExistence(timeout: 6))
+        XCTAssertGreaterThan(long.frame.height, 30)
+        for cell in [last, long] {
+            XCTAssertGreaterThanOrEqual(cell.frame.minX, view.frame.minX)
+            XCTAssertLessThanOrEqual(cell.frame.maxX, view.frame.maxX)
+        }
+        capture("50-tables", app)
+        let editor = input(app)
+        editor.tap()
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 6))
+        editor.typeText("line one\nline two")
+        _ = visible("Final cell", in: app)
+        XCTAssertLessThanOrEqual(last.frame.maxY, view.frame.maxY + 1)
+        XCTAssertLessThanOrEqual(view.frame.maxY, editor.frame.minY + 1)
+        XCTAssertLessThanOrEqual(editor.frame.maxY, keyboard.frame.minY + 1)
+        capture("51-keyboard", app)
+        app.buttons["Send message"].tap()
+        let hidden = NSPredicate { _, _ in !keyboard.exists || !keyboard.isHittable }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: hidden, object: keyboard)], timeout: 8), .completed)
+    }
+
+    func testRepeatedSendsFollowStreamAfterManualHistoryScroll() {
+        let app = launch("--ui-testing-table-history", "--ui-testing-long-stream")
+        _ = visible("Final cell", in: app)
+        app.scrollViews["transcriptViewport"].swipeDown()
+        for prompt in ["one", "two"] {
+            let editor = input(app)
+            editor.tap()
+            editor.typeText(prompt)
+            app.buttons["Send message"].tap()
+            let end = visible("Response \(prompt) row 32", in: app)
+            XCTAssertLessThanOrEqual(end.frame.maxY, editor.frame.minY + 1)
+        }
+        capture("52-stream-end", app)
+    }
+
+    func testReadingStartsInsideLatestReplyAndCanBeDisabled() {
+        let app = launch("--ui-testing-long-stream", "--ui-testing-loop")
+        let editor = input(app)
+        editor.tap()
+        editor.typeText("loop")
+        app.buttons["Send message"].tap()
+        let end = app.staticTexts.matching(NSPredicate(format: "label == 'Response loop row 32'")).firstMatch
+        XCTAssertTrue(end.waitForExistence(timeout: 15))
+        let row = visible("Response loop row 5", in: app)
+        let initialY = row.frame.minY
+        let moves = NSPredicate { _, _ in row.frame.minY < initialY - 5 }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: moves, object: row)], timeout: 6), .completed)
+        XCTAssertFalse(app.staticTexts["loop"].isHittable)
+        capture("53-loop", app)
+        app.buttons["openWorkspace"].tap()
+        app.buttons["workspaceSettings"].tap()
+        let toggle = app.buttons["autoScrollReply"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 6))
+        if !toggle.isHittable { app.scrollViews["settingsContent"].swipeUp() }
+        XCTAssertEqual(toggle.value as? String, "On")
+        capture("54-settings", app)
+        toggle.tap()
+        XCTAssertEqual(toggle.value as? String, "Off")
+        app.buttons["Done"].tap()
+        _ = visible("Response loop row 32", in: app)
+    }
+}

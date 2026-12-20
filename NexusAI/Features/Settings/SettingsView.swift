@@ -86,6 +86,13 @@ struct SettingsView: View {
             GlassDivider()
             GlassToggle(title: "Haptics", isOn: binding(\.haptics)).workspaceFont(.subheadline)
             GlassDivider()
+            GlassToggle(title: "Auto-scroll response", isOn: Binding(
+                get: { model.preferences.autoScrollReply == true },
+                set: { binding(\.autoScrollReply).wrappedValue = $0 }
+            ))
+            .workspaceFont(.subheadline)
+            .accessibilityIdentifier("autoScrollReply")
+            GlassDivider()
             GlassSelector(title: "Default provider", selection: defaultProvider, options: defaultProviderChoices)
                 .accessibilityIdentifier("defaultChatProvider")
             GlassDivider()

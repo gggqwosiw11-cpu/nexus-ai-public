@@ -400,7 +400,7 @@ private final class AttachmentCameraSession: NSObject, ObservableObject, AVCaptu
         input = replacement
         if (try? device.lockForConfiguration()) != nil {
             let range = zoomRange(device)
-            device.videoZoomFactor = range.clamp(range.wideFactor)
+            device.videoZoomFactor = range.initialFactor
             device.unlockForConfiguration()
         }
         return true
@@ -439,6 +439,7 @@ struct CameraZoomRange {
     let maximum: CGFloat
     let wideFactor: CGFloat
 
+    var initialFactor: CGFloat { clamp(wideFactor * 0.5) }
     var canAdjust: Bool { maximum > minimum }
 
     func factor(at position: Double) -> CGFloat {
