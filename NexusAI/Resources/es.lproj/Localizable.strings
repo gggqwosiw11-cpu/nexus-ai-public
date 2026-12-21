@@ -142,8 +142,8 @@
 "Unlimited" = "Sin límite";
 "Wait 5 seconds at the end of each pass." = "Espera 5 segundos al final de cada recorrido.";
 "%lld pt/s" = "%lld pt/s";
-"Website default" = "Predeterminado del sitio";
+"Default model" = "Modelo predeterminado";
 "Available modes depend on your web subscription." = "Los modos disponibles dependen de la suscripción web.";
 "VPS includes instructions in each web message. They are visible in the website history." = "VPS añade instrucciones a cada mensaje. Son visibles en el historial del sitio.";
-"Update the VPS relay or select the website default. Nothing was sent." = "Actualiza el servidor VPS o usa la opción predeterminada del sitio. No se envió el mensaje.";
+"Update the VPS relay to use model selection or instructions. Nothing was sent." = "Actualiza el servidor VPS para elegir modelo e instrucciones. No se envió el mensaje.";
 "This model could not be selected in the web chat. Choose another model." = "No se pudo seleccionar este modelo en el chat web. Elige otro.";

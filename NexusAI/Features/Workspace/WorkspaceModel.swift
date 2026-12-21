@@ -850,12 +850,10 @@ final class WorkspaceModel: ObservableObject {
         ]
     }
 
-    func vpsText(_ input: String, for conversation: Conversation) -> String {
-        let prompt = chatInstructions(conversation)
+    func vpsInstructions(for conversation: Conversation) -> String {
+        chatInstructions(conversation)
             .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             .joined(separator: "\n\n")
-        // Web chats have no system role. Keep the local user bubble unchanged.
-        return prompt.isEmpty ? input : "Instructions:\n\(prompt)\n\nUser message:\n\(input)"
     }
 
     private func buildRequest(
@@ -1033,7 +1031,7 @@ extension WorkspaceModel {
             let user = userMessage(input: input, in: chat)
             let assistant = Message(role: .assistant, text: "", date: chat.modified.addingTimeInterval(0.001),
                                     status: .generating, provider: draftProvider, model: chat.model, hybridRoute: .vps)
-            let turn = ChatRequest.Turn(role: .user, text: vpsText(input, for: chat), images: images.map(\.data))
+            let turn = ChatRequest.Turn(role: .user, text: input, images: images.map(\.data))
             try repository.saveTurn(chat, user: user, assistant: assistant, images: images)
             clearSentDraft()
             activeConversation = chat
@@ -1073,7 +1071,7 @@ extension WorkspaceModel {
             var media = ReplyMedia()
             do {
                 let finalText = try await client.run(id: assistant.id, conversation: chat, turn: turn,
-                                                     documents: documents, media: { media.append($0) }) { text in
+                                                     instructions: vpsInstructions(for: chat), documents: documents, media: { media.append($0) }) { text in
                     guard text != result.text else { return }
                     result.text = text
                     self.response.update(text)

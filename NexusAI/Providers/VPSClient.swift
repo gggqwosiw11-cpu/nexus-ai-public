@@ -31,16 +31,6 @@ struct VPSConnection: Codable {
     }
 }
 
-enum VPSModels {
-    static func choices(for provider: ProviderID) -> [String] {
-        switch provider {
-        case .openAI: return ["auto", "Instant", "Thinking", "Pro"]
-        case .gemini: return ["auto", "Fast", "Thinking", "Pro"]
-        case .anthropic: return []
-        }
-    }
-}
-
 enum VPSFailure: LocalizedError, Equatable {
     case unsupportedModel, unavailableModel
     case setup, unauthorized, offline, login, changed, interrupted, invalid
@@ -87,7 +77,7 @@ enum VPSFailure: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .unsupportedModel: return String(localized: "Update the VPS relay or select the website default. Nothing was sent.")
+        case .unsupportedModel: return String(localized: "Update the VPS relay to use model selection or instructions. Nothing was sent.")
         case .unavailableModel: return String(localized: "This model could not be selected in the web chat. Choose another model.")
         case .setup: return "Configure the VPS connection first."
         case .unauthorized: return "The VPS rejected the connection token. Import the current private connection file from your server."
@@ -182,6 +172,7 @@ struct VPSClient {
             case .invalidImage, .incompatibleImages: throw VPSFailure.invalidAttachment
             case .imageTooLarge, .rejected(413): throw VPSFailure.uploadTooLarge
             case .rejected(404) where path.hasPrefix("jobs/"): throw VPSFailure.jobMissing
+            case .rejected(404) where path == "models": throw VPSFailure.unsupportedModel
             case .rejected(404) where path == "health": throw VPSFailure.healthEndpointMissing
             case .rejected(let status): throw VPSFailure.rejected(status)
             default: throw VPSFailure.invalid
@@ -194,7 +185,17 @@ struct VPSClient {
         catch { throw VPSFailure.invalid }
     }
 
-    func run(id: UUID, conversation: Conversation, turn: ChatRequest.Turn?,
+    func modelNames() async throws -> [String] {
+        let response = try await call("models")
+        guard let names = response["models"] as? [String], !names.isEmpty, names.count <= 256,
+              names.allSatisfy({ !$0.isEmpty && $0.utf8.count <= 160 && !$0.contains("\n") }) else {
+            throw VPSFailure.invalid
+        }
+        var seen: Set<String> = ["auto"]
+        return names.filter { seen.insert($0).inserted }
+    }
+
+    func run(id: UUID, conversation: Conversation, turn: ChatRequest.Turn?, instructions: String = "",
              documents: [VPSDocument] = [], media: @MainActor (GeneratedMedia) -> Void = { _ in },
              update: @MainActor (String) -> Void) async throws -> String {
         let path = "jobs/" + id.uuidString
@@ -205,16 +206,11 @@ struct VPSClient {
             var body: JSONObject = ["service": conversation.provider.rawValue,
                                     "thread": conversation.id.uuidString, "text": turn.text,
                                     "images": turn.images.map { $0.base64EncodedString() }]
-            if conversation.model != "auto" {
-                guard VPSModels.choices(for: conversation.provider).contains(conversation.model) else {
-                    throw VPSFailure.unavailableModel
-                }
+            if conversation.model != "auto" || !instructions.isEmpty {
                 let health = try await call("health")
-                guard let models = health["models"] as? [String: [String]],
-                      models[conversation.provider.rawValue]?.contains(conversation.model) == true else {
-                    throw VPSFailure.unsupportedModel
-                }
+                guard health["chatOptions"] as? Bool == true else { throw VPSFailure.unsupportedModel }
                 body["model"] = conversation.model
+                body["instructions"] = instructions
             }
             if !documents.isEmpty {
                 body["files"] = documents.map { ["name": $0.name, "data": $0.data.base64EncodedString()] }

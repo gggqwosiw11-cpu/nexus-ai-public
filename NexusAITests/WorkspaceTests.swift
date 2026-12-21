@@ -227,7 +227,7 @@ final class WorkspaceTests: XCTestCase {
         try repo.save(chat)
         let model = try WorkspaceModel(repository: repo, credentials: FixtureCredentials(), providers: [])
         model.open(chat)
-        XCTAssertEqual(model.vpsText("Hi", for: chat), "Hi")
+        XCTAssertEqual(model.vpsInstructions(for: chat), "")
         model.selectModel(provider: .gemini, id: "Fast", route: .vps)
         var settings = model.conversationSettings
         let preset = try XCTUnwrap(model.systemPromptPresets.first)
@@ -237,7 +237,7 @@ final class WorkspaceTests: XCTestCase {
         let saved = try XCTUnwrap(repo.conversations().first)
         XCTAssertEqual(saved.model, "Fast")
         XCTAssertEqual(model.model?.id, "Fast")
-        XCTAssertEqual(model.vpsText("Hi", for: saved), "Instructions:\n" + preset.prompt + "\n\nKeep it short.\n\nUser message:\nHi")
+        XCTAssertEqual(model.vpsInstructions(for: saved), preset.prompt + "\n\nKeep it short.")
     }
 
     @MainActor

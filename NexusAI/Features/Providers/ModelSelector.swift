@@ -9,6 +9,28 @@ struct ModelSelector: View {
     @State private var query = ""
     @State private var showProviderSettings = false
     @State private var showVPSSettings = false
+    @State private var accountModels: [String] = []
+    @State private var modelError: String?
+    @State private var loadingModels = false
+
+    private var vpsChoices: [String] {
+        ["auto"] + (currentProvider == .gemini ? ["Fast", "Thinking", "Pro"] : accountModels)
+    }
+
+    private func loadVPSModels() async {
+        guard currentProviderUsesVPS, currentProvider == .openAI, model.vpsConfigured else { return }
+        loadingModels = true
+        modelError = nil
+        accountModels = []
+        defer { loadingModels = false }
+        do {
+            guard let config = try VPSConnection.load() else { throw VPSFailure.setup }
+            let names = try await VPSClient(config).modelNames()
+            if !Task.isCancelled { accountModels = names }
+        } catch {
+            if !Task.isCancelled { modelError = error.localizedDescription }
+        }
+    }
 
     private var currentProvider: ProviderID { provider ?? model.draftProvider }
     private var selectingCustom: Bool { showCustom ?? (model.draftCustomProvider != nil) }
@@ -128,8 +150,8 @@ struct ModelSelector: View {
                         .padding(.vertical, 10)
                     }
                 }
-                ForEach(VPSModels.choices(for: currentProvider), id: \.self) { option in
-                    routeRow(option == "auto" ? String(localized: "Website default") : option,
+                ForEach(vpsChoices, id: \.self) { option in
+                    routeRow(option == "auto" ? String(localized: "Default model") : option,
                              detail: "\(providerTitle(currentProvider)) · VPS", symbol: "cpu",
                              selected: model.draftModel == option) {
                         model.selectModel(provider: currentProvider, id: option, route: .vps)
@@ -138,7 +160,15 @@ struct ModelSelector: View {
                     .disabled(model.activeGeneration != nil)
                     .accessibilityIdentifier("vps-model-\(option)")
                 }
+                if currentProvider == .openAI && model.vpsConfigured {
+                    if loadingModels { ProgressView() }
+                    if let modelError {
+                        Text(modelError).workspaceFont(.footnote).foregroundStyle(style.secondary)
+                        GlassButton(title: "Retry", symbol: "arrow.clockwise") { Task { await loadVPSModels() } }
+                    }
+                }
                 Text("Available modes depend on your web subscription.")
+                    .task(id: model.vpsConfigured && currentProvider == .openAI) { await loadVPSModels() }
                     .workspaceFont(.footnote).foregroundStyle(style.secondary)
             } else {
                 ViewThatFits(in: .horizontal) {

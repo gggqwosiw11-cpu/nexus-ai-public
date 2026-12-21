@@ -10,19 +10,25 @@ final class VPSRecoveryTests: XCTestCase {
 
     func testVPSModelIsCheckedBeforeUploadAndNeverResubmittedOnResume() async throws {
         var selected = chat
-        selected.model = "Thinking"
+        selected.model = "account-model"
         let old = VPSRecoveryFixture([.success(["service": "nexus-chat-v1"])])
         do {
             _ = try await client(old).run(id: UUID(), conversation: selected, turn: imageTurn) { _ in }
             XCTFail("An older server must not silently choose another model")
         } catch { XCTAssertEqual(error as? VPSFailure, .unsupportedModel) }
         XCTAssertEqual(old.methods, ["GET"])
-        let relay = VPSRecoveryFixture([.success(["models": ["openAI": ["Thinking"]]]), .success(finished), .success(finished)])
+        let relay = VPSRecoveryFixture([.success(["chatOptions": true]), .success(finished), .success(finished)])
         let id = UUID()
-        _ = try await client(relay).run(id: id, conversation: selected, turn: imageTurn) { _ in }
+        _ = try await client(relay).run(id: id, conversation: selected, turn: imageTurn, instructions: "Be concise") { _ in }
         _ = try await client(relay).run(id: id, conversation: selected, turn: nil) { _ in }
         XCTAssertEqual(relay.methods, ["GET", "PUT", "GET"])
-        XCTAssertEqual(try decode(XCTUnwrap(relay.requests[1].httpBody))["model"] as? String, "Thinking")
+        let sent = try decode(XCTUnwrap(relay.requests[1].httpBody))
+        XCTAssertEqual(sent["model"] as? String, "account-model")
+        XCTAssertEqual(sent["instructions"] as? String, "Be concise")
+        XCTAssertEqual(sent["text"] as? String, imageTurn.text)
+        let catalog = VPSRecoveryFixture([.success(["models": ["auto", "example", "example", "second"]])])
+        let names = try await client(catalog).modelNames()
+        XCTAssertEqual(names, ["example", "second"])
     }
 
     func testLostUploadReplyRecoversExistingJobWithoutSecondUpload() async throws {

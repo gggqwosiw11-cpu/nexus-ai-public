@@ -491,7 +491,7 @@ struct ConversationSettingsSheet: View {
             GlassActionRow(title: "New custom preset", symbol: "plus") {
                 editing = SystemPromptPreset(name: "", prompt: "")
             }
-            if model.usesVPS {
+            if model.usesVPS && model.draftProvider == .gemini {
                 Text("VPS includes instructions in each web message. They are visible in the website history.")
                     .workspaceFont(.footnote).foregroundStyle(style.secondary)
             } else if model.officialDestination != nil {
