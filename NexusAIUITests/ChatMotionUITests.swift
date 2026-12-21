@@ -73,6 +73,12 @@ final class ChatMotionUITests: XCTestCase {
         capture("52-stream-end", app)
     }
 
+    func testInlineChart() {
+        let app = launch("--ui-testing-plot")
+        _ = visible("Pressure and volume", in: app)
+        capture("56-chart", app)
+    }
+
     func testTallRepliesRemainVisibleWhileReadingBack() throws {
         let app = launch("--ui-testing-tall-replies")
         let view = app.scrollViews["transcriptViewport"]

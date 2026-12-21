@@ -15,6 +15,8 @@ struct AdaptiveMarkdown: View {
                     if !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         CachedMarkdown(text: source, config: config)
                     }
+                case .plot(let plot):
+                    ChatPlotView(plot: plot)
                 case .table(let table):
                     tableView(table)
                 }
@@ -118,8 +120,9 @@ struct AdaptiveMarkdown: View {
     }
 
     static func tableBlocks(in text: String) -> [Block]? {
-        guard text.utf8.contains(124), text.contains("-") else { return nil }
+        guard (text.utf8.contains(124) && text.contains("-")) || text.contains("```") || text.contains("~~~") else { return nil }
         let blocks = parse(text)
+        for case .plot in blocks { return blocks }
         for case .table in blocks { return blocks }
         return nil
     }
@@ -135,11 +138,11 @@ struct AdaptiveMarkdown: View {
         return lengths.map { min(3, max(1, sqrt(Double($0) / 8))) }
     }
 
-    enum Block { case markdown(String), table(Table) }
+    enum Block { case markdown(String), table(Table), plot(ChatPlot) }
     struct Table { let headers: [String]; let rows: [[String]] }
 
     static func parse(_ text: String) -> [Block] {
-        guard text.utf8.contains(124) else { return [.markdown(text)] }
+        guard text.utf8.contains(124) || text.contains("```") || text.contains("~~~") else { return [.markdown(text)] }
         let lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
         var result: [Block] = [], prose: [String] = [], index = 0, fence: Character?
         func flush() { if !prose.isEmpty { result.append(.markdown(prose.joined(separator: "\n"))); prose = [] } }
@@ -147,6 +150,16 @@ struct AdaptiveMarkdown: View {
             let line = lines[index]
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if let marker = trimmed.first, (marker == "`" || marker == "~"), trimmed.prefix(while: { $0 == marker }).count >= 3 {
+                let delimiter = String(trimmed.prefix(while: { $0 == marker }))
+                let language = trimmed.dropFirst(delimiter.count).trimmingCharacters(in: .whitespaces).lowercased()
+                if fence == nil, ["chart", "plot", "json", "text", ""].contains(language),
+                   let end = lines[(index+1)...].firstIndex(where: { $0.trimmingCharacters(in: .whitespaces) == delimiter }),
+                   let plot = ChatPlot.decode(lines[(index+1)..<end].joined(separator: "\n"), language: language) {
+                    flush()
+                    result.append(.plot(plot))
+                    index = end + 1
+                    continue
+                }
                 if fence == nil { fence = marker } else if marker == fence { fence = nil }
                 prose.append(line); index += 1; continue
             }
