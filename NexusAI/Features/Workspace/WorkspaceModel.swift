@@ -24,8 +24,9 @@ final class WorkspaceModel: ObservableObject {
     @Published var confirmChatGPTPlan = false
     @Published private(set) var showManageUsageOnError = false
     @Published private(set) var draftProject: UUID?
-    private(set) var draftSessionID = UUID() { didSet { documents = []; textFiles = []; generateFiles = false } }
+    private(set) var draftSessionID = UUID() { didSet { documents = []; providerFiles = []; textFiles = []; generateFiles = false } }
     @Published private(set) var documents: [VPSDocument] = []
+    @Published private(set) var providerFiles: [ProviderInputFile] = []
     @Published private(set) var textFiles: [ComposerTextFile] = []
 
     func addTextFile(_ file: ComposerTextFile) {
@@ -46,12 +47,13 @@ final class WorkspaceModel: ObservableObject {
 
     private var draftTitle: String {
         let prompt = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        return makeTitle(prompt.isEmpty ? (textFiles.first?.name ?? documents.first?.name ?? "") : prompt)
+        return makeTitle(prompt.isEmpty ? (textFiles.first?.name ?? providerFiles.first?.name ?? documents.first?.name ?? "") : prompt)
     }
 
     private func userMessage(input: String, in chat: Conversation) -> Message {
         let summaries = textFiles.map { SentFile(id: $0.id, name: $0.name, bytes: $0.bytes) }
             + documents.map { SentFile(id: $0.id, name: $0.name, bytes: $0.data.count) }
+            + providerFiles.map { SentFile(id: $0.id, name: $0.name, bytes: $0.data.count, mimeType: $0.mimeType) }
         return Message(
             role: .user, text: input, date: chat.modified, attachments: images.map(\.attachment),
             provider: chat.provider, model: chat.model, openAIBilling: chat.openAIBilling,
@@ -61,6 +63,28 @@ final class WorkspaceModel: ObservableObject {
         )
     }
     var canAttachVPSDocuments: Bool { usesVPS && draftProvider == .openAI }
+    var canAttachOriginalFiles: Bool {
+        if usesVPS { return canAttachVPSDocuments }
+        return draftHybridRoute == nil && !usesChatGPTPlan && model?.isImageGenerationModel != true
+            && (draftProvider == .openAI || draftProvider == .gemini)
+    }
+
+    var incompatibleFiles: Bool {
+        guard !providerFiles.isEmpty else { return false }
+        return usesVPS || !canAttachOriginalFiles || providerFiles.contains {
+            !MessageFilePreparation.canSendOriginal(($0.name as NSString).pathExtension.lowercased(), provider: draftProvider, viaVPS: false)
+        }
+    }
+
+    func addProviderFile(_ file: ProviderInputFile) {
+        guard providerFiles.count < 8,
+              providerFiles.reduce(file.data.count, { $0 + $1.data.count }) + images.reduce(0, { $0 + $1.data.count }) <= 16 * 1024 * 1024 else {
+            report(WorkspaceError.fileTooLarge); return
+        }
+        providerFiles.append(file)
+    }
+
+    func removeProviderFile(_ id: UUID) { providerFiles.removeAll { $0.id == id } }
 
     func addDocument(_ document: VPSDocument) {
         guard canAttachVPSDocuments else { return }
@@ -181,12 +205,13 @@ final class WorkspaceModel: ObservableObject {
     }
     var canSend: Bool {
         let hasText = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !textFiles.isEmpty
+        if incompatibleFiles { return false }
         if requiresImagePrompt && !hasText { return false }
         if !documents.isEmpty && (!canAttachVPSDocuments || !VPSDocument.fits(documents, images: images.map(\.data))) { return false }
         if officialDestination != nil {
             return generation == nil && activeConversation?.pendingHandoff == nil && hasText
         }
-        return canRequestGeneration && (hasText || !images.isEmpty || !documents.isEmpty)
+        return canRequestGeneration && (hasText || !images.isEmpty || !documents.isEmpty || !providerFiles.isEmpty)
     }
 
     private var canRequestGeneration: Bool {
@@ -645,7 +670,7 @@ final class WorkspaceModel: ObservableObject {
     }
 
     func send(retryingPhotoReply retryID: UUID? = nil) {
-        guard generation == nil, documents.isEmpty || canAttachVPSDocuments else { return }
+        guard generation == nil, !incompatibleFiles, documents.isEmpty || canAttachVPSDocuments else { return }
         if let retryID, retryID != retryablePhotoReply { return }
         if let officialDestination { startHandoff(officialDestination); return }
         if usesVPS { sendToVPS(); return }
@@ -669,7 +694,11 @@ final class WorkspaceModel: ObservableObject {
             if !plan && key == nil { throw CredentialError.missing }
             if retryID != nil, let conversation = activeConversation, var assistant = messages.last {
                 let user = messages[messages.count - 2]
-                let staged = try user.attachments.map {
+                if user.sentFiles?.contains(where: { $0.mimeType != nil }) == true {
+                    errorMessage = "To retry, attach the original file again. Its contents are not stored in chat history."
+                    return
+                }
+                let staged = try user.attachments.filter(\.isImage).map {
                     StagedImage(attachment: $0, data: try Data(contentsOf: repository.url(for: $0)))
                 }
                 let request = try buildRequest(model: model, conversation: conversation, input: user.text,
@@ -692,7 +721,7 @@ final class WorkspaceModel: ObservableObject {
                 return
             }
             let input = preparedDraftText
-            guard !input.isEmpty || (!images.isEmpty && !requiresImagePrompt) else { return }
+            guard !input.isEmpty || (!images.isEmpty && !requiresImagePrompt) || !providerFiles.isEmpty else { return }
             var conversation = activeConversation ?? Conversation(
                 title: draftTitle, provider: draftProvider, model: draftModel,
                 projectID: draftProject, settings: conversationSettings,
@@ -702,7 +731,8 @@ final class WorkspaceModel: ObservableObject {
             let sentAt = Date()
             conversation.modified = sentAt
             let user = userMessage(input: input, in: conversation)
-            var request = try buildRequest(model: model, conversation: conversation, input: input, history: messages, staged: images)
+            var request = try buildRequest(model: model, conversation: conversation, input: input,
+                                           history: messages, staged: images, stagedFiles: providerFiles)
             request.generateFiles = generateFiles && canGenerateFiles
             let assistant = Message(
                 role: .assistant, text: "", date: sentAt.addingTimeInterval(0.001), status: .generating,
@@ -857,9 +887,11 @@ final class WorkspaceModel: ObservableObject {
     }
 
     private func buildRequest(
-        model: AIModel, conversation: Conversation, input: String, history: [Message], staged: [StagedImage]
+        model: AIModel, conversation: Conversation, input: String, history: [Message], staged: [StagedImage],
+        stagedFiles: [ProviderInputFile] = []
     ) throws -> ChatRequest {
         var instructions = chatInstructions(conversation)
+        if !model.isImageGenerationModel { instructions.append(ChatPlot.guidance(input)) }
         var turns: [ChatRequest.Turn] = []
         var imageBytes = staged.reduce(0) { $0 + $1.data.count }
         guard imageBytes <= ImagePreparation.maximumRequestImages else { throw WorkspaceError.fileTooLarge }
@@ -879,7 +911,7 @@ final class WorkspaceModel: ObservableObject {
                 turns.append(.init(role: message.role, text: message.text, images: attachments))
             }
         }
-        turns.append(.init(role: .user, text: input, images: staged.map(\.data)))
+        turns.append(.init(role: .user, text: input, images: staged.map(\.data), files: stagedFiles))
         return ChatRequest(
             model: model,
             instructions: instructions.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.joined(separator: "\n\n"),
@@ -910,6 +942,7 @@ final class WorkspaceModel: ObservableObject {
         draft = ""
         images = []
         documents = []
+        providerFiles = []
         textFiles = []
         generateFiles = false
         restoringDraft = false
@@ -1071,7 +1104,7 @@ extension WorkspaceModel {
             var media = ReplyMedia()
             do {
                 let finalText = try await client.run(id: assistant.id, conversation: chat, turn: turn,
-                                                     instructions: vpsInstructions(for: chat), documents: documents, media: { media.append($0) }) { text in
+                                                     instructions: [vpsInstructions(for: chat), ChatPlot.guidance(turn?.text ?? "")].filter { !$0.isEmpty }.joined(separator: "\n\n"), documents: documents, media: { media.append($0) }) { text in
                     guard text != result.text else { return }
                     result.text = text
                     self.response.update(text)

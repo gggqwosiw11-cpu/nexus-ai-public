@@ -30,7 +30,7 @@ final class WorkspaceTests: XCTestCase {
         let bytes = Data("a,b\n1,2".utf8)
         let url = folder.appendingPathComponent("fixture.csv")
         try bytes.write(to: url)
-        guard case .document(let doc) = try MessageFilePreparation.prepare(url, sendOriginal: true) else {
+        guard case .document(let doc) = try MessageFilePreparation.prepare(url, sendOriginal: true, viaVPS: true) else {
             return XCTFail("Expected original file for ChatGPT via VPS")
         }
         XCTAssertEqual(doc.data, bytes)
@@ -87,6 +87,9 @@ final class WorkspaceTests: XCTestCase {
     func testMessageFilePreparationReadsUTF8AndRejectsBinary() throws {
         XCTAssertEqual(try MessageFilePreparation.text(Data("let answer = 42".utf8), filename: "answer.swift"), "let answer = 42")
         XCTAssertThrowsError(try MessageFilePreparation.text(Data([0xFF, 0xFE]), filename: "unknown.txt"))
+        XCTAssertEqual(MessageFilePreparation.contentTypes(sendOriginal: false), [.item])
+        let rtf = Data("{\\rtf1 Hello \\b world\\b0}".utf8)
+        XCTAssertTrue(try MessageFilePreparation.text(rtf, filename: "notes.rtf").contains("Hello world"))
     }
 
     @MainActor

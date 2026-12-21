@@ -115,7 +115,7 @@ struct OpenAIProvider: AIProvider {
 
     func makeRequest(_ request: ChatRequest, key: String, streaming: Bool) throws -> URLRequest {
         if request.model.isImageGenerationModel {
-            guard !planUsage, !request.generateFiles, let turn = request.turns.last, turn.role == .user,
+            guard !planUsage, !request.generateFiles, let turn = request.turns.last, turn.role == .user, turn.files.isEmpty,
                   !turn.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw ProviderError.unsupportedOutput
             }
@@ -128,7 +128,7 @@ struct OpenAIProvider: AIProvider {
             return try apiRequest(host: host, path: path, headers: headers(key), body: body)
         }
         let input: [JSONObject] = request.turns.map { turn in
-            if turn.images.isEmpty || turn.role == .assistant {
+            if (turn.images.isEmpty && turn.files.isEmpty) || turn.role == .assistant {
                 return ["role": turn.role.rawValue, "content": turn.text]
             }
             var content: [JSONObject] = []
@@ -137,6 +137,10 @@ struct OpenAIProvider: AIProvider {
             }
             content += turn.images.map {
                 ["type": "input_image", "image_url": "data:image/jpeg;base64," + $0.base64EncodedString(), "detail": "auto"]
+            }
+            content += turn.files.map { file in
+                ["type": "input_file", "filename": file.name,
+                 "file_data": "data:\(file.mimeType);base64," + file.data.base64EncodedString()]
             }
             return ["role": turn.role.rawValue, "content": content]
         }

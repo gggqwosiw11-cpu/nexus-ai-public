@@ -205,15 +205,23 @@ struct ModelSelector: View {
                     }
                 } else {
                     LazyVStack(spacing: 8) {
-                        ForEach(choices.filter { !$0.isImageGenerationModel }) { model in modelRow(model) }
                         let generators = choices.filter(\.isImageGenerationModel)
                         if !generators.isEmpty {
-                            Label("Create or edit images", systemImage: "photo.badge.plus")
-                                .workspaceFont(.subheadline, weight: .semibold)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.top, 8)
-                            ForEach(generators) { model in modelRow(model) }
+                            Menu {
+                                ForEach(generators) { option in
+                                    Button(option.name) {
+                                        model.selectDirectModel(provider: option.provider, id: option.id)
+                                        dismiss()
+                                    }
+                                }
+                            } label: {
+                                Label("Create or edit images", systemImage: "photo.badge.plus")
+                                    .workspaceFont(.subheadline, weight: .semibold)
+                                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            }
+                            .disabled(model.activeGeneration != nil)
                         }
+                        ForEach(choices) { model in modelRow(model) }
                     }
                 }
             }

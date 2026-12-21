@@ -80,12 +80,29 @@ struct SentFile: Codable, Identifiable, Equatable {
     let id: UUID
     let name: String
     let bytes: Int?
+    var mimeType: String? = nil
 }
 
 struct StagedImage: Identifiable {
     let attachment: Attachment
     let data: Data
     var id: UUID { attachment.id }
+}
+
+struct ProviderInputFile: Identifiable, Equatable {
+    let id: UUID
+    let name: String
+    let mimeType: String
+    let data: Data
+
+
+    init(id: UUID = UUID(), name: String, mimeType: String, data: Data) throws {
+        guard !name.isEmpty, name.utf8.count <= 120, !name.contains("/"), !name.contains("\\"),
+              name.rangeOfCharacter(from: .controlCharacters) == nil,
+              mimeType.utf8.count <= 128, mimeType.contains("/"), !mimeType.contains(";"), !data.isEmpty,
+              data.count <= 8 * 1024 * 1024 else { throw WorkspaceError.fileTooLarge }
+        self.id = id; self.name = name; self.mimeType = mimeType; self.data = data
+    }
 }
 
 struct Message: Codable, Identifiable, Equatable {
@@ -234,6 +251,7 @@ struct ChatRequest {
         let role: Role
         let text: String
         let images: [Data]
+        var files: [ProviderInputFile] = []
     }
     let model: AIModel
     let instructions: String

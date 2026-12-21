@@ -3,6 +3,34 @@ import XCTest
 
 final class ProviderTests: XCTestCase {
     @MainActor
+    func testOpenAIAndGeminiTransmitOriginalProviderFiles() throws {
+        let file = try ProviderInputFile(name: "report.docx", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                         data: Data("fixture bytes".utf8))
+        let turn = ChatRequest.Turn(role: .user, text: "Review this", images: [], files: [file])
+        let openAI = OpenAIProvider(transport: FixtureTransport())
+        let openBody = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(openAI.makeRequest(
+            ChatRequest(model: AIModel(provider: .openAI, id: "model", name: "Model", summary: "", vision: true),
+                        instructions: "", turns: [turn], maximumOutput: 128), key: "fixture", streaming: false).httpBody)) as? JSONObject)
+        let openInput = try XCTUnwrap((openBody["input"] as? [JSONObject])?.first?["content"] as? [JSONObject])
+        XCTAssertEqual(openInput.last?["type"] as? String, "input_file")
+        XCTAssertEqual(openInput.last?["filename"] as? String, file.name)
+        XCTAssertEqual(openInput.last?["file_data"] as? String,
+                       "data:\(file.mimeType);base64," + file.data.base64EncodedString())
+
+        let gemini = GeminiProvider(transport: FixtureTransport())
+        let pdf = try ProviderInputFile(name: "scan.pdf", mimeType: "application/pdf", data: Data("pdf fixture".utf8))
+        let geminiTurn = ChatRequest.Turn(role: .user, text: "Review this", images: [], files: [pdf])
+        let geminiBody = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(gemini.makeRequest(
+            ChatRequest(model: AIModel(provider: .gemini, id: "gemini-test", name: "Gemini", summary: "", vision: true),
+                        instructions: "", turns: [geminiTurn], maximumOutput: 128), key: "fixture", streaming: false).httpBody)) as? JSONObject)
+        let contents = try XCTUnwrap(geminiBody["contents"] as? [JSONObject])
+        let parts = try XCTUnwrap(contents.first?["parts"] as? [JSONObject])
+        let inline = try XCTUnwrap(parts.last?["inlineData"] as? JSONObject)
+        XCTAssertEqual(inline["mimeType"] as? String, pdf.mimeType)
+        XCTAssertEqual(inline["data"] as? String, pdf.data.base64EncodedString())
+    }
+
+    @MainActor
     func testPlanDiagnosticsRedactUnrecognizedFieldsAndKeepPartialText() async throws {
         let trace = PlanDiagnostics()
         trace.begin(model: "gpt-6-astra")

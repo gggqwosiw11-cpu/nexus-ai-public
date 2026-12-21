@@ -7,6 +7,11 @@ struct ChatPlot: Decodable, Equatable {
     let points: [[Double]]
     let labels: [String]?
     let schematic: Bool?
+    private(set) var sourceSketch: String? = nil
+
+    private enum CodingKeys: String, CodingKey {
+        case type, title, xLabel, yLabel, points, labels, schematic
+    }
 
     static func guidance(_ input: String) -> String {
         guard ["график", "диаграм", "построй", "chart", "plot", "graph", "gráfic", "diagram"].contains(where: { input.localizedCaseInsensitiveContains($0) }) else { return "" }
@@ -18,7 +23,9 @@ struct ChatPlot: Decodable, Equatable {
     static func decode(_ source: String, language: String) -> ChatPlot? {
         guard source.utf8.count <= 65536 else { return nil }
         if language == "text" || language.isEmpty { return sketch(source) }
-        guard let plot = try? JSONDecoder().decode(Self.self, from: Data(source.utf8)),
+        let data = Data(source.utf8)
+        let decoder = JSONDecoder()
+        guard let plot = (try? decoder.decode(Self.self, from: data)) ?? (try? decoder.decode(CategoryChart.self, from: data))?.plot,
               (1...512).contains(plot.points.count),
               plot.points.allSatisfy({ $0.count == 2 && $0.allSatisfy { abs($0) <= 1e100 } }),
               plot.labels == nil || plot.labels?.count == plot.points.count,
@@ -28,6 +35,20 @@ struct ChatPlot: Decodable, Equatable {
         }
         if plot.type == .cycle && plot.points.count < 3 { return nil }
         return plot
+    }
+
+    // A single categorical series can also arrive as a Chart.js config.
+    private struct CategoryChart: Decodable {
+        struct Series: Decodable { let label: String?; let data: [Double] }
+        struct Payload: Decodable { let labels: [String]; let datasets: [Series] }
+        let type: Kind
+        let data: Payload
+        var plot: ChatPlot? {
+            guard type == .bar || type == .pie, data.datasets.count == 1, let series = data.datasets.first else { return nil }
+            let pairs = series.data.enumerated().map { [Double($0.offset), $0.element] }
+            return ChatPlot(type: type, title: series.label, xLabel: nil, yLabel: nil,
+                            points: pairs, labels: data.labels, schematic: false)
+        }
     }
 
     // Only infer relative positions from an unambiguous clockwise four-state sketch.
@@ -47,8 +68,10 @@ struct ChatPlot: Decodable, Equatable {
         guard coords[0][0] == coords[1][0], coords[2][0] == coords[3][0],
               coords[0][0] < coords[3][0], coords[0][1] == coords[3][1],
               coords[1][1] > coords[2][1], coords[2][1] > coords[3][1] else { return nil }
-        return Self(type: .cycle, title: "p–V", xLabel: "V", yLabel: "p", points: coords,
+        var plot = Self(type: .cycle, title: "p–V", xLabel: "V", yLabel: "p", points: coords,
                     labels: ["1","2","3","4"], schematic: true)
+        plot.sourceSketch = text
+        return plot
     }
 }
 
@@ -92,7 +115,11 @@ struct ChatPlotView: View {
             }
             .frame(height: 206)
             if plot.type != .pie, let x = plot.xLabel { Text(x).font(.caption).frame(maxWidth: .infinity, alignment: .trailing) }
-            if plot.type == .pie || (plot.type == .cycle && plot.points.count <= 8) {
+            if let source = plot.sourceSketch {
+                DisclosureGroup("Original sketch") {
+                    Text(source).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                }.font(.subheadline)
+            } else if plot.type == .pie {
                 ForEach(plot.points.indices, id: \.self) { i in entry(i) }
             } else {
                 DisclosureGroup("Data") {
@@ -101,6 +128,7 @@ struct ChatPlotView: View {
             }
         }
         .padding(12)
+        .clipped()
         .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 18))
         .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(.primary.opacity(0.11)))
         .opacity(appeared || reduceMotion ? 1 : 0.45)
@@ -186,7 +214,7 @@ struct ChatPlotView: View {
                 ctx.fill(path, with: .color(hue(i)))
                 ctx.stroke(path, with: .color(.primary.opacity(0.3)))
                 if end - start > 0.1 {
-                    let angle = (start + end) * Double.pi
+                    let angle = CGFloat((start + end) * Double.pi)
                     let pos = CGPoint(x: l.center.x + cos(angle)*l.radius*0.63, y: l.center.y + sin(angle)*l.radius*0.63)
                     ctx.draw(Text("\(Int(((end-start)*100).rounded()))%").font(.caption.bold()).foregroundColor(scheme == .dark ? .black : .white), at: pos)
                 }
@@ -221,7 +249,13 @@ struct ChatPlotView: View {
             return
         }
         if plot.type != .scatter {
-            var line = Path(); line.addLines(pts)
+            var line = Path()
+            if let sketch = plot.sourceSketch, sketch.contains("╰") {
+                line.move(to: pts[0])
+                line.addLine(to: pts[1])
+                line.addQuadCurve(to: pts[2], control: CGPoint(x:pts[1].x + r.width * 0.3, y:pts[2].y))
+                line.addLine(to: pts[3])
+            } else { line.addLines(pts) }
             if plot.type == .cycle { line.closeSubpath() }
             if plot.type == .area {
                 var fill = line
@@ -236,14 +270,18 @@ struct ChatPlotView: View {
             if plot.type == .cycle {
                 let q = pts[(i+1)%pts.count]
                 let angle = atan2(q.y-p.y,q.x-p.x)
-                let mid = CGPoint(x:(q.x+p.x)/2,y:(q.y+p.y)/2)
-                for delta in [-0.5,0.5] {
+                var mid = CGPoint(x:(q.x+p.x)/2,y:(q.y+p.y)/2)
+                if i == 1, plot.sourceSketch?.contains("╰") == true {
+                    mid.x = mid.x/2 + (p.x + r.width * 0.3)/2
+                    mid.y = mid.y/2 + q.y/2
+                }
+                for delta in [CGFloat(-0.5), CGFloat(0.5)] {
                     let tip = CGPoint(x:mid.x-9*cos(angle+delta),y:mid.y-9*sin(angle+delta))
                     ctx.stroke(segment(mid,tip),with:.color(ink),lineWidth:2)
                 }
                 if pts.count <= 8 {
                     let tag = plot.labels?[i] ?? String(i+1)
-                    ctx.draw(Text(String(tag.prefix(5))).font(.caption.bold()),at:CGPoint(x:p.x,y:p.y+(p.y > r.midY ? 12 : -12)))
+                    ctx.draw(Text(String(tag.prefix(5))).font(.caption.bold()),at:CGPoint(x:p.x,y:p.y+(p.y > r.midY && !sketch ? -14 : (p.y > r.midY ? 10 : -12))))
                 }
             }
             if pts.count < 40 || plot.type == .scatter || selection == i {

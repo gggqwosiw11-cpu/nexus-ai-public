@@ -69,6 +69,7 @@ struct GeminiProvider: AIProvider {
             var parts: [JSONObject] = turn.images.map {
                 ["inlineData": ["mimeType": "image/jpeg", "data": $0.base64EncodedString()]]
             }
+            parts += turn.files.map { ["inlineData": ["mimeType": $0.mimeType, "data": $0.data.base64EncodedString()]] }
             if !turn.text.isEmpty { parts.insert(["text": turn.text], at: 0) }
             return ["role": turn.role == .assistant ? "model" : "user", "parts": parts]
         }

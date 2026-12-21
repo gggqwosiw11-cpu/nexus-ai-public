@@ -59,6 +59,7 @@ jobs:
                    -only-testing:NexusAIUITests/WorkspaceUITests/testChatSettingsPreviewsAndSelectsPreset
                    -only-testing:NexusAIUITests/WorkspaceUITests/testGeminiCanSwitchBetweenAPIAndVPS
                    -only-testing:NexusAIUITests/ChatReadabilityUITests
+                   -only-testing:NexusAIUITests/MediaPolishUITests/testRemoveAndSendFilesThenOpenGeneratedImageAndDocument
                    -only-testing:NexusAIUITests/WorkspaceUITests/testCameraShowsUnavailableStateOnSimulator
                    -only-testing:NexusAIUITests/WorkspaceUITests/testLargestTextKeepsComposerControlsReachable)
           fi

@@ -13,6 +13,13 @@ final class ChatPlotTests: XCTestCase {
         }
     }
 
+    func testSingleSeriesChartJS() {
+        let json = #"{"type":"bar","data":{"labels":["A","B"],"datasets":[{"label":"Δ","data":[-1,2]}]}}"#
+        let plot = ChatPlot.decode(json, language: "json")
+        XCTAssertEqual(plot?.points, [[0,-1],[1,2]])
+        XCTAssertEqual(plot?.labels, ["A","B"])
+    }
+
     func testInvalidDataRemainsCode() {
         for json in [#"{"type":"pie","points":[[1,-1]]}"#, #"{"type":"line","points":[[]]}"#,
                      #"{"type":"scatter","points":[[1,2]],"labels":[]}"#] {

@@ -73,9 +73,21 @@ final class ChatMotionUITests: XCTestCase {
         capture("52-stream-end", app)
     }
 
+    func testPieChartLight() {
+        let app = launch("--ui-testing-pie", "--ui-testing-light-chat")
+        let chart = app.descendants(matching: .any)["chatPlot"].firstMatch
+        XCTAssertTrue(chart.waitForExistence(timeout: 15))
+        XCTAssertLessThanOrEqual(chart.frame.maxX, app.frame.maxX)
+        capture("57-pie", app)
+    }
+
     func testInlineChart() {
         let app = launch("--ui-testing-plot")
-        _ = visible("Pressure and volume", in: app)
+        let plot = app.descendants(matching: .any)["chatPlot"].firstMatch
+        XCTAssertTrue(plot.waitForExistence(timeout: 15))
+        XCTAssertLessThanOrEqual(plot.frame.maxX, app.frame.maxX)
+        XCTAssertGreaterThanOrEqual(plot.frame.minX, 0)
+        XCTAssertTrue(app.staticTexts["Pressure and volume"].exists)
         capture("56-chart", app)
     }
 

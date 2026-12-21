@@ -27,6 +27,8 @@ struct GlassComposer: View {
         let id = UUID()
         let draft: UUID
         let sendOriginal: Bool
+        let provider: ProviderID
+        let viaVPS: Bool
     }
     @State private var fileImport: FileImport?
     @State private var importingFile = false
@@ -97,9 +99,13 @@ struct GlassComposer: View {
 
     private var inputSurface: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if (model.canGenerateFiles && model.generateFiles) || !model.images.isEmpty || !model.documents.isEmpty || !model.textFiles.isEmpty {
+            if (model.canGenerateFiles && model.generateFiles) || !model.images.isEmpty || !model.documents.isEmpty || !model.providerFiles.isEmpty || !model.textFiles.isEmpty {
                 attachmentStrip
                     .transition(reduceMotion ? .identity : .opacity)
+            }
+            if model.incompatibleFiles {
+                Text("Choose a compatible API model or remove the original files.")
+                    .workspaceFont(.caption2).padding(.horizontal, style.metric(14))
             }
             if !model.documents.isEmpty && !model.canAttachVPSDocuments {
                 Text("Choose ChatGPT · VPS or remove the attached files.")
@@ -217,7 +223,8 @@ struct GlassComposer: View {
             if model.generateFiles { model.generateFiles = false }
             else { confirmFileGeneration = true }
         case .files:
-            fileImport = FileImport(draft: model.draftSessionID, sendOriginal: model.canAttachVPSDocuments)
+            fileImport = FileImport(draft: model.draftSessionID, sendOriginal: model.canAttachOriginalFiles,
+                                    provider: model.draftProvider, viaVPS: model.usesVPS)
         }
     }
 
@@ -237,7 +244,8 @@ struct GlassComposer: View {
                 guard model.draftSessionID == request.draft, !Task.isCancelled else { return }
                 do {
                     let staged = try await Task.detached(priority: .userInitiated) {
-                        try MessageFilePreparation.prepare(url, sendOriginal: request.sendOriginal)
+                        try MessageFilePreparation.prepare(url, sendOriginal: request.sendOriginal,
+                                                           provider: request.provider, viaVPS: request.viaVPS)
                     }.value
                     guard model.draftSessionID == request.draft, !Task.isCancelled else { return }
                     switch staged {
@@ -245,6 +253,7 @@ struct GlassComposer: View {
                     case .document(let doc):
                         guard model.canAttachVPSDocuments else { throw VPSFailure.invalid }
                         model.addDocument(doc)
+                    case .provider(let file): model.addProviderFile(file)
                     case .text(let doc): model.addTextFile(doc)
                     }
                 } catch {
@@ -265,6 +274,12 @@ struct GlassComposer: View {
                 ForEach(model.documents) { document in
                     ChatFileCard(name: document.name, bytes: document.data.count,
                                  remove: { model.removeDocument(document.id) })
+                        .frame(width: max(190, style.metric(220)))
+                        .accessibilityIdentifier("composerFileCard")
+                }
+                ForEach(model.providerFiles) { file in
+                    ChatFileCard(name: file.name, bytes: file.data.count, note: "Original",
+                                 remove: { model.removeProviderFile(file.id) })
                         .frame(width: max(190, style.metric(220)))
                         .accessibilityIdentifier("composerFileCard")
                 }
