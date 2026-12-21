@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 
 final class ChatMotionUITests: XCTestCase {
     private func launch(_ flags: String...) -> XCUIApplication {
@@ -72,18 +73,28 @@ final class ChatMotionUITests: XCTestCase {
         capture("52-stream-end", app)
     }
 
-    func testTallRepliesRemainVisibleWhileReadingBack() {
+    func testTallRepliesRemainVisibleWhileReadingBack() throws {
         let app = launch("--ui-testing-tall-replies")
         let view = app.scrollViews["transcriptViewport"]
         _ = visible("Checkpoint 4.9", in: app)
-        let marks = view.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Checkpoint ' OR label CONTAINS 'explanation' OR label BEGINSWITH 'Topic '"))
         let viewport = view.frame
+        var lastSample: [UInt8]?
         for _ in 0..<4 {
             view.swipeDown()
-            let intersects = NSPredicate { _, _ in
-                marks.allElementsBoundByIndex.contains { viewport.intersects($0.frame) }
+            // Check actual pixels in the transcript. Exclude chrome and the jump button.
+            let screenshot = XCUIScreen.main.screenshot().image
+            let region = viewport.insetBy(dx: 30, dy: 45).applying(
+                CGAffineTransform(scaleX: screenshot.scale, y: screenshot.scale))
+            let crop = try XCTUnwrap(screenshot.cgImage?.cropping(to: region))
+            var sample = [UInt8](repeating: 0, count: 160 * 200)
+            try sample.withUnsafeMutableBytes { pixels in
+                let context = try XCTUnwrap(CGContext(data: pixels.baseAddress, width: 160, height: 200,
+                    bitsPerComponent: 8, bytesPerRow: 160, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0))
+                context.draw(crop, in: CGRect(x: 0, y: 0, width: 160, height: 200))
             }
-            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: intersects, object: view)], timeout: 10), .completed)
+            XCTAssertGreaterThan(sample.filter { $0 > 115 }.count, 80, "Blank transcript after scrolling")
+            if let lastSample { XCTAssertFalse(sample == lastSample, "Transcript did not move") }
+            lastSample = sample
         }
         capture("55-tall-replies", app)
         app.buttons["Jump to latest message"].tap()
