@@ -15,3 +15,8 @@
 "Unlimited" = "Без ограничений";
 "Wait 5 seconds at the end of each pass." = "После каждого прохода пауза 5 секунд.";
 "%lld pt/s" = "%lld пт/с";
+"Website default" = "Как на сайте";
+"Available modes depend on your web subscription." = "Доступные режимы зависят от подписки на сайте.";
+"VPS includes instructions in each web message. They are visible in the website history." = "VPS добавляет инструкции к каждому сообщению. Они видны в истории на сайте.";
+"Update the VPS relay or select the website default. Nothing was sent." = "Обновите сервер VPS или выберите «Как на сайте». Сообщение не отправлено.";
+"This model could not be selected in the web chat. Choose another model." = "Выбрать эту модель в веб-чате не удалось. Выберите другую модель.";

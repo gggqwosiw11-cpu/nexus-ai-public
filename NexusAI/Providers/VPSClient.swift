@@ -31,7 +31,18 @@ struct VPSConnection: Codable {
     }
 }
 
+enum VPSModels {
+    static func choices(for provider: ProviderID) -> [String] {
+        switch provider {
+        case .openAI: return ["auto", "Instant", "Thinking", "Pro"]
+        case .gemini: return ["auto", "Fast", "Thinking", "Pro"]
+        case .anthropic: return []
+        }
+    }
+}
+
 enum VPSFailure: LocalizedError, Equatable {
+    case unsupportedModel, unavailableModel
     case setup, unauthorized, offline, login, changed, interrupted, invalid
     case jobMissing, invalidAttachment, uploadTooLarge, rejected(Int), temporarilyUnavailable, stillProcessing
 
@@ -76,6 +87,8 @@ enum VPSFailure: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
+        case .unsupportedModel: return String(localized: "Update the VPS relay or select the website default. Nothing was sent.")
+        case .unavailableModel: return String(localized: "This model could not be selected in the web chat. Choose another model.")
         case .setup: return "Configure the VPS connection first."
         case .unauthorized: return "The VPS rejected the connection token. Import the current private connection file from your server."
         case .certificateMismatch: return "The VPS certificate does not match the saved SHA-256 fingerprint. Verify the certificate on your server before importing new settings."
@@ -192,6 +205,17 @@ struct VPSClient {
             var body: JSONObject = ["service": conversation.provider.rawValue,
                                     "thread": conversation.id.uuidString, "text": turn.text,
                                     "images": turn.images.map { $0.base64EncodedString() }]
+            if conversation.model != "auto" {
+                guard VPSModels.choices(for: conversation.provider).contains(conversation.model) else {
+                    throw VPSFailure.unavailableModel
+                }
+                let health = try await call("health")
+                guard let models = health["models"] as? [String: [String]],
+                      models[conversation.provider.rawValue]?.contains(conversation.model) == true else {
+                    throw VPSFailure.unsupportedModel
+                }
+                body["model"] = conversation.model
+            }
             if !documents.isEmpty {
                 body["files"] = documents.map { ["name": $0.name, "data": $0.data.base64EncodedString()] }
             }
@@ -204,7 +228,7 @@ struct VPSClient {
         while true {
             try Task.checkCancellation()
             let text = state["text"] as? String ?? ""
-            if !text.isEmpty { await update(text) }
+            if !text.isEmpty, state["status"] as? String != "failed" { await update(text) }
             switch state["status"] as? String {
             case "done":
                 // Old servers return text only. Never echo the user's upload arrays back as outputs.
@@ -220,6 +244,7 @@ struct VPSClient {
                 for file in try await output.resolve(using: transport) { await media(file) }
                 return text
             case "login": throw VPSFailure.login
+            case "failed" where state["text"] as? String == "model_unavailable": throw VPSFailure.unavailableModel
             case "failed", "cancelled": throw VPSFailure.changed
             case "running", "queued": break
             default: throw VPSFailure.invalid

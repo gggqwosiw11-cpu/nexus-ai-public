@@ -11,7 +11,7 @@ struct AttachmentCamera: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @StateObject private var camera = AttachmentCameraSession()
+    @ObservedObject var camera: AttachmentCameraSession
     @State private var visible = true
     @State private var draggingZoom = false
 
@@ -176,7 +176,7 @@ struct AttachmentCamera: View {
     }
 }
 
-private final class AttachmentCameraSession: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate {
+final class AttachmentCameraSession: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate, Identifiable {
     let session = AVCaptureSession()
     @Published private(set) var ready = false
     @Published private(set) var capturing = false
@@ -191,11 +191,22 @@ private final class AttachmentCameraSession: NSObject, ObservableObject, AVCaptu
     @Published var photo: StagedImage?
 
     private let queue = DispatchQueue(label: "nexus.attachments.camera", qos: .userInitiated)
+    private let photoQueue = DispatchQueue(label: "nexus.attachments.photo", qos: .userInitiated)
     private let output = AVCapturePhotoOutput()
     private var input: AVCaptureDeviceInput?
     private var pendingPhoto: Result<StagedImage, Error>?
+    private var photoCaptureFinished = false
+    private var captureID: Int64?
     private var pendingZoom: (position: Double, ramped: Bool)?
     private var zoomUpdate: Task<Void, Never>?
+
+    func prepareForPresentation() {
+        guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { return }
+        queue.async {
+            guard self.input == nil, let device = self.device(at: .back) ?? self.device(at: .front) else { return }
+            _ = self.configure(device)
+        }
+    }
 
     func start() {
         message = nil
@@ -323,9 +334,12 @@ private final class AttachmentCameraSession: NSObject, ObservableObject, AVCaptu
             }
             if connection.isVideoOrientationSupported { connection.videoOrientation = .portrait }
             self.pendingPhoto = nil
+            self.photoCaptureFinished = false
             let settings = AVCapturePhotoSettings()
+            self.captureID = settings.uniqueID
+            settings.photoQualityPrioritization = .speed
+            settings.isAutoStillImageStabilizationEnabled = false
             if flash, self.input?.device.isFlashAvailable == true, self.output.supportedFlashModes.contains(.on) {
-                settings.isAutoStillImageStabilizationEnabled = false
                 settings.flashMode = .on
             }
             self.output.capturePhoto(with: settings, delegate: self)
@@ -333,28 +347,50 @@ private final class AttachmentCameraSession: NSObject, ObservableObject, AVCaptu
     }
 
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
-        let result = Result {
-            if let error { throw error }
-            guard let data = photo.fileDataRepresentation() else { throw WorkspaceError.invalidImage }
-            return try ImagePreparation.prepare(data, name: "Camera photo")
+        let id = photo.resolvedSettings.uniqueID
+        guard error == nil, let data = photo.fileDataRepresentation() else {
+            queue.async {
+                guard self.captureID == id else { return }
+                self.pendingPhoto = .failure(error ?? WorkspaceError.invalidImage)
+                self.finishPhotoIfReady()
+            }
+            return
         }
-        queue.async { self.pendingPhoto = result }
+        photoQueue.async {
+            let result = Result { try ImagePreparation.prepare(data, name: "Camera photo") }
+            self.queue.async {
+                guard self.captureID == id else { return }
+                self.pendingPhoto = result
+                self.finishPhotoIfReady()
+            }
+        }
     }
 
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings, error: Error?) {
         queue.async {
-            defer { self.pendingPhoto = nil }
-            guard error == nil, case let .success(photo)? = self.pendingPhoto else {
-                self.fail("Couldn’t capture the photo. Try the shutter again.", retry: !self.session.isRunning)
-                return
-            }
-            if self.session.isRunning { self.session.stopRunning() }
+            guard self.captureID == resolvedSettings.uniqueID else { return }
+            if let error { self.pendingPhoto = .failure(error) }
+            self.photoCaptureFinished = true
+            self.finishPhotoIfReady()
+        }
+    }
+
+    private func finishPhotoIfReady() {
+        guard photoCaptureFinished, let result = pendingPhoto else { return }
+        captureID = nil
+        pendingPhoto = nil
+        photoCaptureFinished = false
+        switch result {
+        case .success(let photo):
+            // Leave the preview session warm while the user reviews the capture.
             DispatchQueue.main.async {
                 self.ready = false
                 self.capturing = false
                 self.message = nil
                 self.photo = photo
             }
+        case .failure:
+            fail("Couldn’t capture the photo. Try the shutter again.", retry: !session.isRunning)
         }
     }
 
@@ -397,10 +433,13 @@ private final class AttachmentCameraSession: NSObject, ObservableObject, AVCaptu
             }
             session.addOutput(output)
         }
+        output.maxPhotoQualityPrioritization = .speed
         input = replacement
         if (try? device.lockForConfiguration()) != nil {
             let range = zoomRange(device)
             device.videoZoomFactor = range.initialFactor
+            if device.isFocusModeSupported(.continuousAutoFocus) { device.focusMode = .continuousAutoFocus }
+            if device.isExposureModeSupported(.continuousAutoExposure) { device.exposureMode = .continuousAutoExposure }
             device.unlockForConfiguration()
         }
         return true

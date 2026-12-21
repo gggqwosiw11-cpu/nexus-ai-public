@@ -2,7 +2,7 @@ name: iOS
 on:
   workflow_dispatch:
   push:
-    branches: [codex/nexus-chat24]
+    branches: [codex/nexus-chat25]
 permissions:
   contents: read
 jobs:
@@ -57,6 +57,7 @@ jobs:
             tests+=(-only-testing:NexusAITests
                    -only-testing:NexusAIUITests/ComposerLayoutUITests/testBlankTranscriptTapPreservesDraftAndSendDismissesKeyboard
                    -only-testing:NexusAIUITests/WorkspaceUITests/testChatSettingsPreviewsAndSelectsPreset
+                   -only-testing:NexusAIUITests/WorkspaceUITests/testGeminiCanSwitchBetweenAPIAndVPS
                    -only-testing:NexusAIUITests/ChatReadabilityUITests
                    -only-testing:NexusAIUITests/WorkspaceUITests/testCameraShowsUnavailableStateOnSimulator
                    -only-testing:NexusAIUITests/WorkspaceUITests/testLargestTextKeepsComposerControlsReachable)

@@ -30,6 +30,7 @@ struct ModelSelector: View {
     private func chooseRoute(_ route: String) {
         guard canChooseRoute, model.activeGeneration == nil else { return }
         if route == "vps" {
+            guard !currentProviderUsesVPS else { return }
             model.selectModel(provider: currentProvider, id: "auto", route: .vps)
         } else if route == "api" {
             model.selectDirectModel(provider: currentProvider)
@@ -127,6 +128,18 @@ struct ModelSelector: View {
                         .padding(.vertical, 10)
                     }
                 }
+                ForEach(VPSModels.choices(for: currentProvider), id: \.self) { option in
+                    routeRow(option == "auto" ? String(localized: "Website default") : option,
+                             detail: "\(providerTitle(currentProvider)) · VPS", symbol: "cpu",
+                             selected: model.draftModel == option) {
+                        model.selectModel(provider: currentProvider, id: option, route: .vps)
+                        dismiss()
+                    }
+                    .disabled(model.activeGeneration != nil)
+                    .accessibilityIdentifier("vps-model-\(option)")
+                }
+                Text("Available modes depend on your web subscription.")
+                    .workspaceFont(.footnote).foregroundStyle(style.secondary)
             } else {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 10) {
@@ -273,7 +286,7 @@ struct HeaderModelSelector: View {
     }
 
     private var selectedModel: Text {
-        if model.usesVPS { return Text("VPS") }
+        if model.usesVPS { return model.draftModel == "auto" ? Text("VPS") : Text("VPS · \(model.draftModel)") }
         if model.officialDestination != nil { return Text("Official App") }
         if let selected = model.model { return Text(verbatim: selected.name) }
         return Text("Select model")

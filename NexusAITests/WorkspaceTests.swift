@@ -219,6 +219,28 @@ final class WorkspaceTests: XCTestCase {
     }
 
     @MainActor
+    func testVPSInstructionsAndModelSurviveReopen() throws {
+        let path = freshDirectory()
+        defer { try? FileManager.default.removeItem(at: path) }
+        let repo = try WorkspaceRepository(directory: path)
+        let chat = Conversation(title: "Test", provider: .gemini, model: "auto", hybridRoute: .vps)
+        try repo.save(chat)
+        let model = try WorkspaceModel(repository: repo, credentials: FixtureCredentials(), providers: [])
+        model.open(chat)
+        XCTAssertEqual(model.vpsText("Hi", for: chat), "Hi")
+        model.selectModel(provider: .gemini, id: "Fast", route: .vps)
+        var settings = model.conversationSettings
+        let preset = try XCTUnwrap(model.systemPromptPresets.first)
+        settings.systemPromptPresetID = preset.id
+        settings.instructions = "Keep it short."
+        model.updateConversationSettings(settings)
+        let saved = try XCTUnwrap(repo.conversations().first)
+        XCTAssertEqual(saved.model, "Fast")
+        XCTAssertEqual(model.model?.id, "Fast")
+        XCTAssertEqual(model.vpsText("Hi", for: saved), "Instructions:\n" + preset.prompt + "\n\nKeep it short.\n\nUser message:\nHi")
+    }
+
+    @MainActor
     func testEveryInterfaceScalePersistsWithoutResettingDraftRoute() async throws {
         let path = freshDirectory()
         defer { try? FileManager.default.removeItem(at: path) }

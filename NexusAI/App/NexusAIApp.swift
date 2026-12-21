@@ -202,6 +202,22 @@ private struct WorkspaceRoot: View {
             """#, date: prompt.date.addingTimeInterval(1))
             try storage.saveTurn(conversation, user: prompt, assistant: explanation, images: photos)
         }
+        if ProcessInfo.processInfo.arguments.contains("--ui-testing-tall-replies") {
+            for index in 1...4 {
+                let body = (1...9).map { section in
+                    """
+                    ## Topic \(index).\(section)
+
+                    \(String(repeating: "Long **explanation** with details and examples. ", count: 6))
+
+                    | Section | Example |
+                    | --- | --- |
+                    | \(index) | Checkpoint \(index).\(section) |
+                    """
+                }.joined(separator: "\n\n")
+                try storage.saveMessage(Message(role: .assistant, text: body, date: answer.date.addingTimeInterval(Double(index))), in: conversation.id)
+            }
+        }
         if ProcessInfo.processInfo.arguments.contains("--ui-testing-table-history") {
             let count = ProcessInfo.processInfo.arguments.contains("--ui-testing-deep-history") ? 400 : 64
             for index in 1...count {

@@ -8,6 +8,23 @@ final class VPSRecoveryTests: XCTestCase {
     private let imageTurn = ChatRequest.Turn(role: .user, text: "Describe this", images: [Data([1, 2, 3])])
     private let finished: JSONObject = ["status": "done", "text": "OK"]
 
+    func testVPSModelIsCheckedBeforeUploadAndNeverResubmittedOnResume() async throws {
+        var selected = chat
+        selected.model = "Thinking"
+        let old = VPSRecoveryFixture([.success(["service": "nexus-chat-v1"])])
+        do {
+            _ = try await client(old).run(id: UUID(), conversation: selected, turn: imageTurn) { _ in }
+            XCTFail("An older server must not silently choose another model")
+        } catch { XCTAssertEqual(error as? VPSFailure, .unsupportedModel) }
+        XCTAssertEqual(old.methods, ["GET"])
+        let relay = VPSRecoveryFixture([.success(["models": ["openAI": ["Thinking"]]]), .success(finished), .success(finished)])
+        let id = UUID()
+        _ = try await client(relay).run(id: id, conversation: selected, turn: imageTurn) { _ in }
+        _ = try await client(relay).run(id: id, conversation: selected, turn: nil) { _ in }
+        XCTAssertEqual(relay.methods, ["GET", "PUT", "GET"])
+        XCTAssertEqual(try decode(XCTUnwrap(relay.requests[1].httpBody))["model"] as? String, "Thinking")
+    }
+
     func testLostUploadReplyRecoversExistingJobWithoutSecondUpload() async throws {
         let answers = VPSRecoveryFixture([
             .failure(.disconnected), .success(["status": "running"]),

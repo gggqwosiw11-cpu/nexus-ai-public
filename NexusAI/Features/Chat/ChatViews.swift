@@ -18,12 +18,18 @@ struct TranscriptView: View {
             let width = max(1, viewport.size.width - style.gutter * 2)
             ScrollView {
                 VStack(alignment: .leading, spacing: style.metric(16)) {
-                    if model.messages.count > 1 {
+                    // Very tall replies can invalidate LazyVStack's estimates by several screens.
+                    // Measure the recent turns together. Keep the older history virtualized.
+                    let history = model.messages.dropLast()
+                    if history.count > 8 {
                         LazyVStack(alignment: .leading, spacing: style.metric(16)) {
-                            ForEach(model.messages.dropLast()) { message in
+                            ForEach(history.dropLast(8)) { message in
                                 row(message, width: width)
                             }
                         }
+                    }
+                    ForEach(history.suffix(8)) { message in
+                        row(message, width: width)
                     }
                     // Keep the final row measurable even when the previous rows are offscreen.
                     if let last = model.messages.last {

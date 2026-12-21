@@ -253,6 +253,8 @@ final class WorkspaceUITests: XCTestCase {
         app.buttons["VPS"].tap()
         XCTAssertTrue(app.buttons["setupVPSFromModels"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["official-option-gemini"].exists)
+        XCTAssertTrue(app.buttons["vps-model-Fast"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["vps-model-Instant"].exists)
         capture("40-gemini-vps", in: app)
 
         app.buttons["API"].tap()
@@ -261,6 +263,11 @@ final class WorkspaceUITests: XCTestCase {
         app.buttons["VPS"].tap()
         let setup = app.buttons["setupVPSFromModels"]
         XCTAssertTrue(setup.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["vps-model-Instant"].waitForExistence(timeout: 5))
+        app.buttons["vps-model-Thinking"].tap()
+        XCTAssertTrue(app.buttons["modelSelector"].label.contains("Thinking"))
+        app.buttons["modelSelector"].tap()
+        XCTAssertTrue(app.buttons["vps-model-Thinking"].waitForExistence(timeout: 5))
         capture("41-chatgpt-vps", in: app)
         setup.tap()
         XCTAssertTrue(app.buttons["Import connection file"].waitForExistence(timeout: 5))

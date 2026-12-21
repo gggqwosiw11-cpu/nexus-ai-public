@@ -14,7 +14,7 @@ struct GlassComposer: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var textSize
     @State private var showPhotos = false
-    @State private var showCamera = false
+    @State private var cameraSession: AttachmentCameraSession?
     @State private var autoSendCapture = false
     @State private var loadingPhotos = false
     @State private var selectedImage: StagedImage?
@@ -78,11 +78,11 @@ struct GlassComposer: View {
                 fileImport = nil
             }
         }
-        .fullScreenCover(isPresented: $showCamera) {
-            AttachmentCamera(autoSend: autoSendCapture) { photo in
+        .fullScreenCover(item: $cameraSession) { camera in
+            AttachmentCamera(autoSend: autoSendCapture, finished: { photo in
                 guard let session = attachmentDraft else { return }
                 model.acceptCameraPhoto(photo, session: session, autoSend: autoSendCapture)
-            }
+            }, camera: camera)
         }
         .sheet(item: $selectedImage) { image in
             GlassSheet(title: Text(image.attachment.name)) {
@@ -209,7 +209,9 @@ struct GlassComposer: View {
         case .photos: showPhotos = true
         case .camera:
             autoSendCapture = model.preferences.autoSendPhotos == true
-            showCamera = true
+            let camera = AttachmentCameraSession()
+            camera.prepareForPresentation()
+            cameraSession = camera
         case .createFiles:
             guard model.canGenerateFiles, model.activeGeneration == nil else { return }
             if model.generateFiles { model.generateFiles = false }

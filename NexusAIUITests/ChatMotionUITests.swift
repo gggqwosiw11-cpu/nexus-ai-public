@@ -72,6 +72,24 @@ final class ChatMotionUITests: XCTestCase {
         capture("52-stream-end", app)
     }
 
+    func testTallRepliesRemainVisibleWhileReadingBack() {
+        let app = launch("--ui-testing-tall-replies")
+        let view = app.scrollViews["transcriptViewport"]
+        _ = visible("Checkpoint 4.9", in: app)
+        let marks = view.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Checkpoint ' OR label CONTAINS 'explanation' OR label BEGINSWITH 'Topic '"))
+        let viewport = view.frame
+        for _ in 0..<4 {
+            view.swipeDown()
+            let intersects = NSPredicate { _, _ in
+                marks.allElementsBoundByIndex.contains { viewport.intersects($0.frame) }
+            }
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: intersects, object: view)], timeout: 10), .completed)
+        }
+        capture("55-tall-replies", app)
+        app.buttons["Jump to latest message"].tap()
+        _ = visible("Checkpoint 4.9", in: app)
+    }
+
     func testJumpBackToLatestInLongHistory() {
         let app = launch("--ui-testing-table-history", "--ui-testing-deep-history")
         _ = visible("Final cell", in: app)

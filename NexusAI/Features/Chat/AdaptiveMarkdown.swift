@@ -219,19 +219,31 @@ private struct CachedMarkdown: View {
 
     let text: String
     let config: MarkdownRenderConfig
-    @State private var document: RenderableDocument?
+    @State private var rendered: (request: Request, document: RenderableDocument)?
 
     var body: some View {
         let entry = Self.cache.object(forKey: text as NSString)
         let hit = entry?.config == config ? entry?.document : nil
-        DocumentView(renderableDocument: hit ?? document ?? .empty, config: config)
-            .task(id: Request(text: text, config: config)) {
-                if let hit { document = hit; return }
-                let parsed = await MarkdownParserImpl().parse(text: text, config: config)
-                guard !Task.isCancelled else { return }
-                Self.cache.setObject(Entry(config, parsed), forKey: text as NSString, cost: text.utf8.count)
-                document = parsed
+        let request = Request(text: text, config: config)
+        Group {
+            if let document = hit ?? (rendered?.request == request ? rendered?.document : nil) {
+                DocumentView(renderableDocument: document, config: config)
+            } else {
+                // A zero-height placeholder makes the scroll view discard whole screens of history.
+                Text(verbatim: text)
+                    .font(Font(config.paragraphStyle.textFonts.normal))
+                    .foregroundStyle(config.paragraphStyle.textColor)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
+        }
+        .task(id: request) {
+            if let hit { rendered = (request, hit); return }
+            let parsed = await MarkdownParserImpl().parse(text: text, config: config)
+            guard !Task.isCancelled else { return }
+            Self.cache.setObject(Entry(config, parsed), forKey: text as NSString, cost: text.utf8.count)
+            rendered = (request, parsed)
+        }
     }
 
     private struct Request: Equatable {

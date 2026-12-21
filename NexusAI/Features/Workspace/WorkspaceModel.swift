@@ -153,7 +153,7 @@ final class WorkspaceModel: ObservableObject {
 
     var model: AIModel? {
         if usesVPS {
-            return AIModel(provider: draftProvider, id: "auto", name: "VPS", summary: "Web chat", vision: true)
+            return AIModel(provider: draftProvider, id: draftModel, name: draftModel == "auto" ? "VPS" : draftModel, summary: "Web chat", vision: true)
         }
         if case .custom = draftHybridRoute { return draftCustomProvider?.models.first { $0.id == draftModel }?.choice }
         if draftHybridRoute != nil { return nil }
@@ -842,14 +842,26 @@ final class WorkspaceModel: ObservableObject {
         }
     }
 
-    private func buildRequest(
-        model: AIModel, conversation: Conversation, input: String, history: [Message], staged: [StagedImage]
-    ) throws -> ChatRequest {
-        var instructions = [
+    private func chatInstructions(_ conversation: Conversation) -> [String] {
+        [
             projects.first(where: { $0.id == conversation.projectID })?.instructions ?? "",
             systemPromptPresets.first { $0.id == conversation.settings.systemPromptPresetID }?.prompt ?? "",
             conversation.settings.instructions
         ]
+    }
+
+    func vpsText(_ input: String, for conversation: Conversation) -> String {
+        let prompt = chatInstructions(conversation)
+            .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .joined(separator: "\n\n")
+        // Web chats have no system role. Keep the local user bubble unchanged.
+        return prompt.isEmpty ? input : "Instructions:\n\(prompt)\n\nUser message:\n\(input)"
+    }
+
+    private func buildRequest(
+        model: AIModel, conversation: Conversation, input: String, history: [Message], staged: [StagedImage]
+    ) throws -> ChatRequest {
+        var instructions = chatInstructions(conversation)
         var turns: [ChatRequest.Turn] = []
         var imageBytes = staged.reduce(0) { $0 + $1.data.count }
         guard imageBytes <= ImagePreparation.maximumRequestImages else { throw WorkspaceError.fileTooLarge }
@@ -1016,12 +1028,12 @@ extension WorkspaceModel {
             guard !input.isEmpty || !images.isEmpty || !documents.isEmpty else { return }
             guard documents.isEmpty || (canAttachVPSDocuments && VPSDocument.fits(documents, images: images.map(\.data))) else { throw VPSFailure.invalid }
             var chat = activeConversation ?? Conversation(title: draftTitle, provider: draftProvider,
-                model: "auto", projectID: draftProject, settings: conversationSettings, hybridRoute: .vps)
+                model: draftModel, projectID: draftProject, settings: conversationSettings, hybridRoute: .vps)
             chat.modified = Date()
             let user = userMessage(input: input, in: chat)
             let assistant = Message(role: .assistant, text: "", date: chat.modified.addingTimeInterval(0.001),
-                                    status: .generating, provider: draftProvider, model: "auto", hybridRoute: .vps)
-            let turn = ChatRequest.Turn(role: .user, text: input, images: images.map(\.data))
+                                    status: .generating, provider: draftProvider, model: chat.model, hybridRoute: .vps)
+            let turn = ChatRequest.Turn(role: .user, text: vpsText(input, for: chat), images: images.map(\.data))
             try repository.saveTurn(chat, user: user, assistant: assistant, images: images)
             clearSentDraft()
             activeConversation = chat

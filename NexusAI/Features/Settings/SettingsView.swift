@@ -491,7 +491,10 @@ struct ConversationSettingsSheet: View {
             GlassActionRow(title: "New custom preset", symbol: "plus") {
                 editing = SystemPromptPreset(name: "", prompt: "")
             }
-            if model.officialDestination != nil {
+            if model.usesVPS {
+                Text("VPS includes instructions in each web message. They are visible in the website history.")
+                    .workspaceFont(.footnote).foregroundStyle(style.secondary)
+            } else if model.officialDestination != nil {
                 Text("Official apps manage their own instructions. This preset applies to API requests.")
                     .workspaceFont(.footnote).foregroundStyle(style.secondary)
             }
