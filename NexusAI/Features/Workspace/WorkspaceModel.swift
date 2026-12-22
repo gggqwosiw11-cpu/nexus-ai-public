@@ -77,7 +77,7 @@ final class WorkspaceModel: ObservableObject {
     }
 
     func addProviderFile(_ file: ProviderInputFile) {
-        guard providerFiles.count < 8,
+        guard providerFiles.count + images.count < 8,
               providerFiles.reduce(file.data.count, { $0 + $1.data.count }) + images.reduce(0, { $0 + $1.data.count }) <= 16 * 1024 * 1024 else {
             report(WorkspaceError.fileTooLarge); return
         }
@@ -496,6 +496,14 @@ final class WorkspaceModel: ObservableObject {
     }
 
     func addImage(_ image: StagedImage) {
+        if !providerFiles.isEmpty {
+            let fileBytes = providerFiles.reduce(0) { $0 + $1.data.count }
+            guard images.count + providerFiles.count < 8,
+                  images.reduce(fileBytes + image.data.count, { $0 + $1.data.count }) <= 16 * 1024 * 1024 else {
+                report(WorkspaceError.fileTooLarge)
+                return
+            }
+        }
         guard images.count < ImagePreparation.maximumCount else { report(WorkspaceError.fileTooLarge); return }
         guard documents.isEmpty || VPSDocument.fits(documents, images: (images + [image]).map(\.data)) else { report(WorkspaceError.fileTooLarge); return }
         images.append(image)
@@ -504,6 +512,14 @@ final class WorkspaceModel: ObservableObject {
     func acceptCameraPhoto(_ photo: StagedImage, session: UUID, autoSend: Bool) {
         guard session == draftSessionID, !images.contains(where: { $0.id == photo.id }) else { return }
         guard !messages.contains(where: { $0.attachments.contains(photo.attachment) }) else { return }
+        if !providerFiles.isEmpty {
+            let fileBytes = providerFiles.reduce(0) { $0 + $1.data.count }
+            guard images.count + providerFiles.count < 8,
+                  images.reduce(fileBytes + image.data.count, { $0 + $1.data.count }) <= 16 * 1024 * 1024 else {
+                report(WorkspaceError.fileTooLarge)
+                return
+            }
+        }
         guard images.count < ImagePreparation.maximumCount else { report(WorkspaceError.fileTooLarge); return }
         addImage(photo)
         guard autoSend, images.contains(where: { $0.id == photo.id }) else { return }

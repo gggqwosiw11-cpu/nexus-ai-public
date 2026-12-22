@@ -216,7 +216,9 @@ struct ChatPlotView: View {
                 if end - start > 0.1 {
                     let angle = CGFloat((start + end) * Double.pi)
                     let pos = CGPoint(x: l.center.x + cos(angle)*l.radius*0.63, y: l.center.y + sin(angle)*l.radius*0.63)
-                    ctx.draw(Text("\(Int(((end-start)*100).rounded()))%").font(.caption.bold()).foregroundColor(scheme == .dark ? .black : .white), at: pos)
+                    let badge = CGRect(x: pos.x-18, y: pos.y-10, width: 36, height: 20)
+                    ctx.fill(Path(roundedRect: badge, cornerRadius: 10), with: .color(.black.opacity(0.66)))
+                    ctx.draw(Text("\(Int(((end-start)*100).rounded()))%").font(.caption.bold()).foregroundColor(.white), at: pos)
                 }
                 start = end
             }
@@ -281,7 +283,9 @@ struct ChatPlotView: View {
                 }
                 if pts.count <= 8 {
                     let tag = plot.labels?[i] ?? String(i+1)
-                    ctx.draw(Text(String(tag.prefix(5))).font(.caption.bold()),at:CGPoint(x:p.x,y:p.y+(p.y > r.midY && !sketch ? -14 : (p.y > r.midY ? 10 : -12))))
+                    let x = p.x + (p.x < r.midX ? 13 : -13)
+                    let y = p.y - 13
+                    ctx.draw(Text(String(tag.prefix(5))).font(.caption.bold()), at: CGPoint(x:x, y:y))
                 }
             }
             if pts.count < 40 || plot.type == .scatter || selection == i {

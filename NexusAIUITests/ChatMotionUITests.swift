@@ -64,9 +64,20 @@ final class ChatMotionUITests: XCTestCase {
         app.scrollViews["transcriptViewport"].swipeDown()
         for prompt in ["one", "two"] {
             let editor = input(app)
+            let keyboard = app.keyboards.firstMatch
             editor.tap()
+            if !keyboard.waitForExistence(timeout: 5) { editor.tap() }
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
             editor.typeText(prompt)
-            app.buttons["Send message"].tap()
+            let send = app.buttons["Send message"]
+            let ready = NSPredicate { _, _ in
+                editor.value as? String == prompt && send.exists && send.isHittable && send.isEnabled
+            }
+            guard XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ready, object: editor)], timeout: 15) == .completed else {
+                capture("draft-not-ready", app)
+                return XCTFail("Composer did not accept the complete prompt")
+            }
+            send.tap()
             let end = visible("Response \(prompt) row 32", in: app)
             XCTAssertLessThanOrEqual(end.frame.maxY, editor.frame.minY + 1)
         }
