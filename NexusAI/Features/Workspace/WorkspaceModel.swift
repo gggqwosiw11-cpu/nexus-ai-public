@@ -512,15 +512,6 @@ final class WorkspaceModel: ObservableObject {
     func acceptCameraPhoto(_ photo: StagedImage, session: UUID, autoSend: Bool) {
         guard session == draftSessionID, !images.contains(where: { $0.id == photo.id }) else { return }
         guard !messages.contains(where: { $0.attachments.contains(photo.attachment) }) else { return }
-        if !providerFiles.isEmpty {
-            let fileBytes = providerFiles.reduce(0) { $0 + $1.data.count }
-            guard images.count + providerFiles.count < 8,
-                  images.reduce(fileBytes + image.data.count, { $0 + $1.data.count }) <= 16 * 1024 * 1024 else {
-                report(WorkspaceError.fileTooLarge)
-                return
-            }
-        }
-        guard images.count < ImagePreparation.maximumCount else { report(WorkspaceError.fileTooLarge); return }
         addImage(photo)
         guard autoSend, images.contains(where: { $0.id == photo.id }) else { return }
         guard officialDestination == nil else {
