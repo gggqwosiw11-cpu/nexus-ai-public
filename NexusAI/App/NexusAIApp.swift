@@ -213,7 +213,7 @@ private struct WorkspaceRoot: View {
         if ProcessInfo.processInfo.arguments.contains("--ui-testing-plot") {
             let body = """
             ```chart
-            {"type":"cycle","title":"Pressure and volume","xLabel":"V (L)","yLabel":"p (kPa)","points":[[1,100],[1,300],[3,170],[3,100]],"labels":["1","2","3","4"]}
+            {"type":"cycle","title":"Pressure and volume","xLabel":"V (L)","yLabel":"p (kPa)","curvedCycle":true,"points":[[1,100],[1,600],[3,200],[3,100]],"labels":["1","2","3","4"]}
             ```
             """
             try storage.saveMessage(Message(role: .assistant, text: body, date: answer.date.addingTimeInterval(10)), in: conversation.id)

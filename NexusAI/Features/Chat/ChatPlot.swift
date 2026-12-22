@@ -285,12 +285,20 @@ struct ChatPlotView: View {
             }
             return
         }
+        // Interpolate in 1/V so an isotherm follows pV = constant through both supplied states.
+        func isotherm(_ t: CGFloat) -> CGPoint {
+            let a = pts[1], b = pts[2]
+            let v1 = plot.points[1][0], v2 = plot.points[2][0]
+            let ratio: CGFloat = plot.sourceSketch == nil && v1 > 0 && v2 > 0 ? CGFloat(v2/v1) : 3
+            let fraction = t / (t + (1-t) / max(0.0001, ratio))
+            return CGPoint(x: a.x + (b.x-a.x)*t, y: a.y + (b.y-a.y)*fraction)
+        }
         if plot.type != .scatter {
             var line = Path()
             if plot.curvedCycle == true {
                 line.move(to: pts[0])
                 line.addLine(to: pts[1])
-                line.addQuadCurve(to: pts[2], control: CGPoint(x:pts[1].x + r.width * 0.3, y:pts[2].y))
+                for step in 1...64 { line.addLine(to: isotherm(CGFloat(step) / 64)) }
                 line.addLine(to: pts[3])
             } else { line.addLines(pts) }
             if plot.type == .cycle { line.closeSubpath() }
@@ -306,11 +314,12 @@ struct ChatPlotView: View {
         for (i,p) in pts.enumerated() {
             if plot.type == .cycle {
                 let q = pts[(i+1)%pts.count]
-                let angle = atan2(q.y-p.y,q.x-p.x)
+                var angle = atan2(q.y-p.y,q.x-p.x)
                 var mid = CGPoint(x:(q.x+p.x)/2,y:(q.y+p.y)/2)
                 if i == 1, plot.curvedCycle == true {
-                    mid.x = mid.x/2 + (p.x + r.width * 0.3)/2
-                    mid.y = mid.y/2 + q.y/2
+                    mid = isotherm(0.5)
+                    let before = isotherm(0.49), after = isotherm(0.51)
+                    angle = atan2(after.y-before.y, after.x-before.x)
                 }
                 for delta in [CGFloat(-0.5), CGFloat(0.5)] {
                     let tip = CGPoint(x:mid.x-9*cos(angle+delta),y:mid.y-9*sin(angle+delta))

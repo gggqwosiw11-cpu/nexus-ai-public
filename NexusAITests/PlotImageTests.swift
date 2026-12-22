@@ -46,7 +46,7 @@ final class PlotImageTests: XCTestCase {
         {"type":"cycle","xLabel":"T","yLabel":"V","schematic":true,"points":[[1,1],[4,1],[4,3],[3,3]]}
         ~~~
         ~~~chart
-        {"type":"cycle","xLabel":"V","yLabel":"p","schematic":true,"points":[[1,1],[1,6],[3,2],[3,1]]}
+        {"type":"cycle","xLabel":"V","yLabel":"p","schematic":true,"curvedCycle":true,"points":[[1,1],[1,6],[3,2],[3,1]]}
         ~~~
         """
         var media = ReplyMedia()

@@ -148,6 +148,9 @@ final class ChatMotionUITests: XCTestCase {
         let app = launch("--ui-testing-long-stream", "--ui-testing-loop")
         let editor = input(app)
         editor.tap()
+        let keyboard = app.keyboards.firstMatch
+        if !keyboard.waitForExistence(timeout: 5) { editor.tap() }
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
         editor.typeText("loop")
         app.buttons["Send message"].tap()
         let end = app.staticTexts.matching(NSPredicate(format: "label == 'Response loop row 32'")).firstMatch
