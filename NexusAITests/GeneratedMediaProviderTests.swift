@@ -189,6 +189,15 @@ final class GeneratedMediaProviderTests: XCTestCase {
         XCTAssertEqual(text, "")
         XCTAssertEqual(output, [try GeneratedMedia(name: "answer.txt", mimeType: "text/plain", data: data)])
         XCTAssertEqual(transport.requests.compactMap(\.httpMethod), ["GET"])
+
+        let png = await image()
+        transport.reply = ["status": "done", "text": "Generated attachment",
+                           "files": [["name": "image-1.png", "data": png.base64EncodedString()]]]
+        let gemini = Conversation(title: "Media", provider: .gemini, model: "auto", hybridRoute: .vps)
+        output.removeAll()
+        _ = try await client.run(id: UUID(), conversation: gemini, turn: nil, media: { output.append($0) }) { _ in }
+        XCTAssertEqual(output.first?.data, png)
+        XCTAssertEqual(output.first?.mimeType, "image/png")
     }
 }
 

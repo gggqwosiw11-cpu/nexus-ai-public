@@ -99,6 +99,7 @@ final class ChatMotionUITests: XCTestCase {
         XCTAssertLessThanOrEqual(plot.frame.maxX, app.frame.maxX)
         XCTAssertGreaterThanOrEqual(plot.frame.minX, 0)
         XCTAssertTrue(app.staticTexts["Pressure and volume"].exists)
+        XCTAssertTrue(app.buttons["sharePlotPNG"].exists)
         capture("56-chart", app)
     }
 

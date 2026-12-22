@@ -8,15 +8,16 @@ struct ChatPlot: Decodable, Equatable {
     let labels: [String]?
     let schematic: Bool?
     private(set) var sourceSketch: String? = nil
+    private(set) var curvedCycle: Bool? = nil
 
     private enum CodingKeys: String, CodingKey {
-        case type, title, xLabel, yLabel, points, labels, schematic
+        case type, title, xLabel, yLabel, points, labels, schematic, curvedCycle
     }
 
     static func guidance(_ input: String) -> String {
-        guard ["график", "диаграм", "построй", "chart", "plot", "graph", "gráfic", "diagram"].contains(where: { input.localizedCaseInsensitiveContains($0) }) else { return "" }
+        guard ["график", "шрафик", "диаграм", "построй", "начерт", "chart", "plot", "graph", "gráfic", "diagram"].contains(where: { input.localizedCaseInsensitiveContains($0) }) else { return "" }
         return """
-        For requested plots use a fenced chart block containing JSON {"type":"line","title":"…","xLabel":"…","yLabel":"…","points":[[0,1],[1,2]],"labels":["A","B"]}. Types: line, area, scatter, bar, pie, cycle. Use ordered numeric [x,y] pairs (y is size for bar/pie), optional labels per point. Cycle closes with arrows. Use schematic:true for qualitative diagrams without numerical scale. No ASCII art. Use actual problem data only.
+        Return every requested graph in its own fenced `chart` JSON block for the app to render locally as a PNG. Use {"type":"line","title":"…","xLabel":"…","yLabel":"…","points":[[0,1],[1,2]],"labels":["A","B"]}. Types: line, area, scatter, bar, pie, cycle. For measured graphs use data from the problem only. For qualitative graphs use schematic:true with relative, unscaled positions. For a four-state p(V) cycle with a hyperbola from state 2 to 3 set curvedCycle:true. Never substitute ASCII art for the chart, invent axes or values, or return a chart as a remote image link.
         """
     }
 
@@ -29,7 +30,8 @@ struct ChatPlot: Decodable, Equatable {
               (1...512).contains(plot.points.count),
               plot.points.allSatisfy({ $0.count == 2 && $0.allSatisfy { abs($0) <= 1e100 } }),
               plot.labels == nil || plot.labels?.count == plot.points.count,
-              (plot.labels ?? []).allSatisfy({ $0.count <= 100 }) else { return nil }
+              (plot.labels ?? []).allSatisfy({ $0.count <= 100 }),
+              plot.curvedCycle != true || (plot.type == .cycle && plot.points.count == 4) else { return nil }
         if plot.type == .pie {
             guard plot.points.count <= 24, plot.points.allSatisfy({ $0[1] >= 0 }), plot.points.contains(where: { $0[1] > 0 }) else { return nil }
         }
@@ -54,29 +56,41 @@ struct ChatPlot: Decodable, Equatable {
     // Only infer relative positions from an unambiguous clockwise four-state sketch.
     private static func sketch(_ text: String) -> ChatPlot? {
         let rows = text.components(separatedBy: "\n")
-        guard rows.count <= 80, rows.first?.trimmingCharacters(in: .whitespaces) == "p",
-              rows.last?.trimmingCharacters(in: .whitespaces).hasSuffix("V") == true,
-              text.filter({ $0.isNumber }).sorted() == Array("1234"),
-              text.filter({ $0 == "↑" }).count == 2, text.contains("←"), text.contains("↓"),
-              text.filter({ $0 == "→" }).count >= 2 else { return nil }
+        let content = rows.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard rows.count <= 80, let vertical = content.first, let horizontal = content.last,
+              ((vertical == "p" && horizontal.contains("V")) || (vertical == "V" && horizontal.contains("T"))),
+              text.contains("↑"), text.contains("←"), text.contains("↓") else { return nil }
         var coords = [[Double]]()
         for digit in "1234" {
-            guard let y = rows.firstIndex(where: { $0.contains(digit) }),
-                  let x = Array(rows[y]).firstIndex(of: digit) else { return nil }
-            coords.append([Double(x), -Double(y)])
+            let matches = rows.enumerated().compactMap { row, value -> (Int, Int)? in
+                let chars = Array(value)
+                let xs = chars.indices.filter { chars[$0] == digit }
+                return xs.count == 1 ? (row, xs[0]) : nil
+            }
+            guard matches.count == 1, let match = matches.first else { return nil }
+            coords.append([Double(match.1), -Double(match.0)])
         }
-        guard coords[0][0] == coords[1][0], coords[2][0] == coords[3][0],
-              coords[0][0] < coords[3][0], coords[0][1] == coords[3][1],
-              coords[1][1] > coords[2][1], coords[2][1] > coords[3][1] else { return nil }
-        var plot = Self(type: .cycle, title: "p–V", xLabel: "V", yLabel: "p", points: coords,
-                    labels: ["1","2","3","4"], schematic: true)
+        let curved = text.contains("↘") || text.contains("╲") || text.localizedCaseInsensitiveContains("гипербол")
+        let pressureVolume = vertical == "p"
+        let validPressureVolume = coords[0][0] < coords[3][0] &&
+            abs(coords[0][1] - coords[3][1]) <= 1 && abs(coords[0][0] - coords[1][0]) <= 2 &&
+            abs(coords[2][0] - coords[3][0]) <= 2 && coords[1][1] > coords[2][1] && coords[2][1] > coords[3][1]
+        let validVolumeTemperature = coords[0][0] < coords[1][0] && coords[3][0] < coords[2][0] &&
+            abs(coords[0][1] - coords[1][1]) <= 1 && abs(coords[2][1] - coords[3][1]) <= 1 &&
+            coords[2][1] > coords[1][1] && coords[3][1] > coords[0][1]
+        guard pressureVolume ? validPressureVolume : validVolumeTemperature else { return nil }
+        var plot = Self(type: .cycle, title: pressureVolume ? "p–V" : "V–T",
+                        xLabel: pressureVolume ? "V" : "T", yLabel: vertical,
+                        points: coords, labels: ["1", "2", "3", "4"], schematic: true)
         plot.sourceSketch = text
+        plot.curvedCycle = pressureVolume && curved
         return plot
     }
 }
 
 struct ChatPlotView: View {
     let plot: ChatPlot
+    var exporting = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
     @State private var selection: Int?
@@ -97,7 +111,11 @@ struct ChatPlotView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let title = plot.title { Text(title).font(.headline) }
+            HStack {
+                if let title = plot.title { Text(title).font(.headline) }
+                Spacer(minLength: 0)
+                if !exporting { SharePlotButton(plot: plot) }
+            }
             if plot.type != .pie, let y = plot.yLabel { Text(y).font(.caption).foregroundStyle(.secondary) }
             GeometryReader { geo in
                 let layout = Layout(plot, geo.size)
@@ -115,13 +133,15 @@ struct ChatPlotView: View {
             }
             .frame(height: 206)
             if plot.type != .pie, let x = plot.xLabel { Text(x).font(.caption).frame(maxWidth: .infinity, alignment: .trailing) }
-            if let source = plot.sourceSketch {
+            if !exporting, let source = plot.sourceSketch {
                 DisclosureGroup("Original sketch") {
                     Text(source).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
                 }.font(.subheadline)
             } else if plot.type == .pie {
-                ForEach(plot.points.indices, id: \.self) { i in entry(i) }
-            } else {
+                ForEach(plot.points.indices, id: \.self) { i in
+                    if exporting { pieLegend(i) } else { entry(i) }
+                }
+            } else if !exporting {
                 DisclosureGroup("Data") {
                     LazyVStack { ForEach(plot.points.indices, id: \.self) { i in entry(i) } }
                 }.font(.subheadline)
@@ -131,11 +151,21 @@ struct ChatPlotView: View {
         .clipped()
         .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 18))
         .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(.primary.opacity(0.11)))
-        .opacity(appeared || reduceMotion ? 1 : 0.45)
-        .onAppear { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.26)) { appeared = true } }
+        .opacity(exporting || appeared || reduceMotion ? 1 : 0.45)
+        .onAppear {
+            if exporting || reduceMotion { appeared = true }
+            else { withAnimation(.easeOut(duration: 0.26)) { appeared = true } }
+        }
         .onChange(of: plot) { _ in selection = nil }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chatPlot")
+    }
+
+    private func pieLegend(_ i: Int) -> some View {
+        HStack {
+            Circle().fill(hue(i)).frame(width: 10, height: 10)
+            Text(detail(i)).font(.subheadline.monospacedDigit())
+        }.frame(minHeight: 44)
     }
 
     private func entry(_ i: Int) -> some View {
@@ -165,8 +195,9 @@ struct ChatPlotView: View {
             box = rect
             let xs = plot.points.map { $0[0] }
             let ys = plot.points.map { $0[1] }
-            let zero = bar || plot.type == .area
-            let a = xs.min()!, b = xs.max()!
+            let relative = plot.schematic == true && plot.sourceSketch == nil
+            let zero = bar || plot.type == .area || relative
+            let a = relative ? min(0, xs.min()!) : xs.min()!, b = xs.max()!
             let c = zero ? min(0, ys.min()!) : ys.min()!
             let d = zero ? max(0, ys.max()!) : ys.max()!
             let dx = a == b ? max(1, abs(a) * 0.1) : 0
@@ -236,9 +267,13 @@ struct ChatPlotView: View {
                 }
             }
         }
-        let origin = CGPoint(x:r.minX - (sketch ? 15 : 0), y:r.maxY + (sketch ? 15 : 0))
+        let margin: CGFloat = plot.sourceSketch == nil ? 0 : 15
+        let origin = CGPoint(x:r.minX - margin, y:r.maxY + margin)
         ctx.stroke(segment(origin, CGPoint(x:origin.x,y:r.minY-8)), with:.color(.secondary))
         ctx.stroke(segment(origin, CGPoint(x:r.maxX+8,y:origin.y)), with:.color(.secondary))
+        if sketch && plot.sourceSketch?.contains("0") == true {
+            ctx.draw(Text("0").font(.caption2), at: CGPoint(x: origin.x - 3, y: origin.y + 13), anchor: .trailing)
+        }
         if plot.type == .bar {
             let w = r.width / CGFloat(pts.count)
             for (i,p) in pts.enumerated() {
@@ -252,7 +287,7 @@ struct ChatPlotView: View {
         }
         if plot.type != .scatter {
             var line = Path()
-            if let sketch = plot.sourceSketch, sketch.contains("╰") {
+            if plot.curvedCycle == true {
                 line.move(to: pts[0])
                 line.addLine(to: pts[1])
                 line.addQuadCurve(to: pts[2], control: CGPoint(x:pts[1].x + r.width * 0.3, y:pts[2].y))
@@ -273,7 +308,7 @@ struct ChatPlotView: View {
                 let q = pts[(i+1)%pts.count]
                 let angle = atan2(q.y-p.y,q.x-p.x)
                 var mid = CGPoint(x:(q.x+p.x)/2,y:(q.y+p.y)/2)
-                if i == 1, plot.sourceSketch?.contains("╰") == true {
+                if i == 1, plot.curvedCycle == true {
                     mid.x = mid.x/2 + (p.x + r.width * 0.3)/2
                     mid.y = mid.y/2 + q.y/2
                 }

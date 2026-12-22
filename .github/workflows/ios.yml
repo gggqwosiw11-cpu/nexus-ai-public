@@ -2,7 +2,7 @@ name: iOS
 on:
   workflow_dispatch:
   push:
-    branches: [codex/nexus-27]
+    branches: [codex/nexus-28]
 permissions:
   contents: read
 jobs:

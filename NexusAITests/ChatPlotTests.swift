@@ -27,11 +27,67 @@ final class ChatPlotTests: XCTestCase {
         }
         XCTAssertNil(AdaptiveMarkdown.tableBlocks(in: "~~~chart\n{}"))
         XCTAssertNil(ChatPlot.decode("print(1)", language: "text"))
+        XCTAssertNil(ChatPlot.decode(#"{"type":"cycle","curvedCycle":true,"points":[[0,0],[1,1],[2,2]]}"#, language: "chart"))
     }
 
     func testQualitativeSketchHasNoInventedScale() {
         let sketch = "p\n ↑\n │   2\n │   ↑ ╲\n │   │  ╰→ 3\n │   │     ↓\n │   1 ←── 4\n └──────────→ V"
         XCTAssertEqual(ChatPlot.decode(sketch, language: "text")?.schematic, true)
         XCTAssertNil(ChatPlot.decode(sketch.replacingOccurrences(of: "↓", with: "↑"), language: "text"))
+    }
+
+    func testRecognizesLegacyPressureVolumeDiagramWithOriginAndCurvedIsotherm() throws {
+        let sketch = """
+        p
+        ↑
+        │
+        │  2 •
+        │  ↑ ╲
+        │    ╲ ↘
+        │          • 3
+        │          ↓
+        │  1 • ←──── 4 •
+        0──────────────→ V
+        """
+        let answer = """
+        2. График в координатах p(V)
+        Направление стрелок: 1 → 2 вверх, 2 → 3 вправо и вниз по гиперболе.
+        ```text
+        \(sketch)
+        ```
+        """
+        let blocks = try XCTUnwrap(AdaptiveMarkdown.tableBlocks(in: answer))
+        guard let plot = blocks.compactMap({ block -> ChatPlot? in
+            if case .plot(let plot) = block { return plot }
+            return nil
+        }).first else { return XCTFail("Legacy p(V) sketch should render as a chart") }
+        XCTAssertEqual(plot.labels, ["1", "2", "3", "4"])
+        XCTAssertEqual(plot.curvedCycle, true)
+        XCTAssertTrue(plot.sourceSketch?.contains("0") == true)
+    }
+
+    func testPlotGuidanceCoversRussianMisspellingsAndMultipleCharts() {
+        XCTAssertFalse(ChatPlot.guidance("Построй график и сгенерируй фото шрафиков").isEmpty)
+        XCTAssertFalse(ChatPlot.guidance("Начертить графики по условию").isEmpty)
+        XCTAssertTrue(ChatPlot.guidance("Объясни решение без графиков").contains("every requested graph in its own fenced"))
+        XCTAssertTrue(ChatPlot.guidance("Объясни решение без графиков").contains("curvedCycle:true"))
+        XCTAssertTrue(ChatPlot.guidance("нарисуй кота").isEmpty)
+        XCTAssertTrue(ChatPlot.guidance("hello").isEmpty)
+    }
+
+    func testRecognizesLegacyVolumeTemperatureSketch() {
+        let sketch = """
+        V
+        ↑
+        │        4 • ←── 3 •
+        │           ↑       ↓
+        │
+        │  1 • ───→ 2 •
+        0────────────────────→ T
+        """
+        let plot = ChatPlot.decode(sketch, language: "text")
+        XCTAssertEqual(plot?.title, "V–T")
+        XCTAssertEqual(plot?.xLabel, "T")
+        XCTAssertEqual(plot?.yLabel, "V")
     }
 }

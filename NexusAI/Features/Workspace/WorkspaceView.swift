@@ -131,6 +131,16 @@ struct WorkspaceView: View {
         }
         .foregroundStyle(style.text)
         .tint(style.text)
+        .confirmationDialog("ChatGPT · VPS возвращает только текст", isPresented: $model.chooseImageGenerator, titleVisibility: .visible) {
+            Button("Переключить чат на Gemini · VPS") {
+                model.selectModel(provider: .gemini, id: "auto", route: .vps)
+            }
+            Button("Выбрать модель через API") { sheet = .models }
+            Button("Отправить как текст") { model.sendTextToVPS() }
+            Button("Отмена", role: .cancel) {}
+        } message: {
+            Text("Выберите Gemini · VPS или API → Create or edit images. Черновик сохранён. После смены модели нажмите «Отправить». API оплачивается отдельно.")
+        }
         .sheet(item: $sheet) { sheet in
             switch sheet {
             case .settings: SettingsView(model: model)

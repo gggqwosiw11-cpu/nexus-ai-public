@@ -22,6 +22,7 @@ final class WorkspaceModel: ObservableObject {
     @Published private(set) var chatGPTModels: [AIModel] = []
     @Published private(set) var workingOnChatGPT = false
     @Published var confirmChatGPTPlan = false
+    @Published var chooseImageGenerator = false
     @Published private(set) var showManageUsageOnError = false
     @Published private(set) var draftProject: UUID?
     private(set) var draftSessionID = UUID() { didSet { documents = []; providerFiles = []; textFiles = []; generateFiles = false } }
@@ -1058,10 +1059,19 @@ extension WorkspaceModel {
         return HandoffPresentation(conversationID: conversation.id, session: session)
     }
 
-    private func sendToVPS() {
+    func sendTextToVPS() {
+        guard usesVPS, canSend else { return }
+        sendToVPS(allowText: true)
+    }
+
+    private func sendToVPS(allowText: Bool = false) {
         do {
             guard let config = try VPSConnection.load() else { throw VPSFailure.setup }
             let input = preparedDraftText
+            if !allowText && draftProvider == .openAI && PlotImage.needsGenerator(draft) {
+                chooseImageGenerator = true
+                return
+            }
             let documents = self.documents
             guard !input.isEmpty || !images.isEmpty || !documents.isEmpty else { return }
             guard documents.isEmpty || (canAttachVPSDocuments && VPSDocument.fits(documents, images: images.map(\.data))) else { throw VPSFailure.invalid }
@@ -1069,8 +1079,12 @@ extension WorkspaceModel {
                 model: draftModel, projectID: draftProject, settings: conversationSettings, hybridRoute: .vps)
             chat.modified = Date()
             let user = userMessage(input: input, in: chat)
-            let assistant = Message(role: .assistant, text: "", date: chat.modified.addingTimeInterval(0.001),
+            var assistant = Message(role: .assistant, text: "", date: chat.modified.addingTimeInterval(0.001),
                                     status: .generating, provider: draftProvider, model: chat.model, hybridRoute: .vps)
+            if !ChatPlot.guidance(draft).isEmpty && PlotImage.requested(draft) {
+                assistant.metadata["plotPNG"] = "true"
+                assistant.metadata["creatingMedia"] = "true"
+            }
             let turn = ChatRequest.Turn(role: .user, text: input, images: images.map(\.data))
             try repository.saveTurn(chat, user: user, assistant: assistant, images: images)
             clearSentDraft()
@@ -1118,6 +1132,9 @@ extension WorkspaceModel {
                     self.checkpoint()
                 }
                 result.text = finalText
+                if assistant.metadata["plotPNG"] == "true" {
+                    try PlotImage.attach(to: &media, text: finalText)
+                }
                 result.status = .complete
             } catch is CancellationError {
                 result.status = .stopped

@@ -120,7 +120,7 @@ struct AdaptiveMarkdown: View {
     }
 
     static func tableBlocks(in text: String) -> [Block]? {
-        guard (text.utf8.contains(124) && text.contains("-")) || text.contains("```") || text.contains("~~~") else { return nil }
+        guard (text.utf8.contains(124) && text.contains("-")) || text.contains("```") || text.contains("~~~") || text.contains("→") else { return nil }
         let blocks = parse(text)
         for case .plot in blocks { return blocks }
         for case .table in blocks { return blocks }
@@ -142,7 +142,7 @@ struct AdaptiveMarkdown: View {
     struct Table { let headers: [String]; let rows: [[String]] }
 
     static func parse(_ text: String) -> [Block] {
-        guard text.utf8.contains(124) || text.contains("```") || text.contains("~~~") else { return [.markdown(text)] }
+        guard text.utf8.contains(124) || text.contains("```") || text.contains("~~~") || text.contains("→") else { return [.markdown(text)] }
         let lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
         var result: [Block] = [], prose: [String] = [], index = 0, fence: Character?
         func flush() { if !prose.isEmpty { result.append(.markdown(prose.joined(separator: "\n"))); prose = [] } }
@@ -178,6 +178,12 @@ struct AdaptiveMarkdown: View {
             prose.append(line); index += 1
         }
         flush()
+        if text.contains("→"), !text.contains("```"), !text.contains("~~~") {
+            return result.flatMap { block -> [Block] in
+                guard case .markdown(let source) = block else { return [block] }
+                return directionalPlots(source)
+            }
+        }
         return result
     }
 

@@ -229,7 +229,9 @@ struct VPSClient {
             case "done":
                 // Old servers return text only. Never echo the user's upload arrays back as outputs.
                 var output = MediaBatch()
-                if let items = state["media"] as? [JSONObject] {
+                // Gemini VPS stores generated downloads in files. Its requests never upload documents.
+                let legacy = conversation.provider == .gemini ? state["files"] as? [JSONObject] : nil
+                if let items = (state["media"] as? [JSONObject]) ?? legacy {
                     for item in items {
                         guard let value = (item["data"] ?? item["url"]) as? String else { throw ProviderError.invalidMedia }
                         try output.add(value, name: item["name"] as? String ?? "",
